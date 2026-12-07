@@ -27,7 +27,7 @@
 - **窗口滴定**：按 7 天平均 SE 给出 ±15 分钟的睡眠窗口建议，采纳后 7 天内锁定不再重复调整；设置里可重置滴定节奏。
 - **AI 教练**：OpenAI 兼容接口 SSE 流式对话，每次请求自动拼入真实数据摘要；内置 DeepSeek / 阿里百炼 / OpenAI 预设，也可自定义。
 - **数据管理**：JSON 导入导出、一键清空。
-- **离线可用**：PWA 清单 + 本地内置 Dexie，不依赖任何 CDN。
+- **离线可用**：Service Worker 预缓存全部静态资源，断网可打开、可记录；导航网络优先，静态资源缓存优先后台刷新。
 
 ## 目录结构
 
@@ -59,7 +59,8 @@ sleepsmith/
 | 数据可视化 | 手写 SVG（`svgEl` / `drawSE` / `drawTIB`），不引入图表库 |
 | 流式 AI | OpenAI 兼容 `/chat/completions`，SSE 按 `\n\n` 切事件、取 `data:` 行、`[DONE]` 收尾 |
 | 跨端壳 | Capacitor 6 + Android Gradle 工程，compileSdk 34 |
-| 离线能力 | PWA 清单 + 本地内置 `dexie.min.js`，无 CDN 依赖 |
+| 离线能力 | Service Worker 预缓存 9 个静态文件 + 本地内置 `dexie.min.js`，无 CDN 依赖 |
+| 安全模型 | 导入字段白名单 + 事务回滚 + 版本协商；列表渲染全 `textContent`；CSP `script-src 'self'`；Key 以 AES-GCM 封存 |
 
 ## 快速开始
 
@@ -133,7 +134,11 @@ OpenAI 兼容 `/chat/completions`，SSE 流式解析。每次请求把 `dataBrie
 
 system prompt 里写死了三条硬边界：不做诊断、不给药物剂量、出现睡眠呼吸暂停 / 不宁腿 / 情绪危机等红旗立即建议就医。
 
-预设 DeepSeek / 阿里百炼 / OpenAI，也可自定义 base 与 model。**Key 只存本机 IndexedDB，不上传任何服务器。**
+预设 DeepSeek / 阿里百炼 / OpenAI，也可自定义 base 与 model。自定义地址**必须是 https**，否则拒绝保存。
+
+**Key 只存本机**：以 AES-GCM 加密后写入 IndexedDB，密钥是 WebCrypto 生成的不可导出 `CryptoKey`，同样存本地。这挡得住「翻库 / 磁盘镜像」，挡不住同源恶意脚本——安全边界等于「本机可信」。设置里可一键清除。
+
+请求带 60 秒超时（`AbortController`），离线时直接提示不发请求。数据摘要放在独立 user 消息里并声明为不可信输入，备注进 prompt 前截断 120 字，降低提示注入面。
 
 ## 已知缺口
 
@@ -141,9 +146,12 @@ system prompt 里写死了三条硬边界：不做诊断、不给药物剂量、
 - 无本地通知，不会主动提醒记录或上床时间。
 - 无周报 PDF 导出，导出仅支持 JSON。
 - 无多设备同步，数据无法在设备间迁移（只能靠导入导出）。
-- 未做端到端自动化测试，算法与渲染逻辑目前靠人工验证。
+- 无 Capacitor 本地通知插件，返回键与提醒均未接。
+- 未做端到端自动化测试，算法与渲染逻辑靠 `window.__guimian` 调试口 + 浏览器内用例人工验证。
 
 ## 变更记录
 
 1. 初始化仓库：前端 `dist/` + Capacitor Android 壳工程入库，新增 `.gitignore` 排除 Gradle 构建产物、APK 与密钥文件。
 2. README 按仓库统一格式重写，补充核心技术表、使用说明与已知缺口。
+3. **v1.1 硬化**：新增 `sw.js`（真离线）；导入白名单 + `db.transaction` 回滚 + 版本协商 + 10 MB 上限；日记列表改 `createElement`/`textContent` 并加 CSP；Key 改 AES-GCM 封存；修复倒计时未归一、`slice(-7)` 非日历 7 天、滴定无上限、`[hidden]` 被 `display` 覆盖等缺陷。
+4. **v1.2 图标**：新增 `tools/final_icon.py`，月牙 + 上下两条「睡眠窗口」线；Android 自适应图标（前景层 66% 安全区）+ 5 档 mipmap + 48/72px 光学补偿版；PWA 补 `icon-maskable-512`，manifest 加 `id`、`description`、`shortcuts`。

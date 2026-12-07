@@ -1,13 +1,19 @@
 {
+  "id": "guimian",
   "name": "归眠 · CBT-I 睡眠教练",
   "short_name": "归眠",
+  "description": "本地优先的失眠认知行为治疗（CBT-I）助手：睡眠日记、睡眠效率、窗口滴定，接你自己的大模型 Key。",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0a0c11",
   "theme_color": "#0a0c11",
   "orientation": "portrait",
   "icons": [
-    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
-    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ],
+  "shortcuts": [
+    {"name": "记录昨晚", "url": "./?action=record"}
   ]
 }

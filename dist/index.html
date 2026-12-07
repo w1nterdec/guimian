@@ -2,8 +2,10 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#0a0c11">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src https:; base-uri 'none'; form-action 'none'">
 <title>归眠 · CBT-I 睡眠教练</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -51,13 +53,13 @@
       <div class="grid" style="margin-bottom:14px">
         <div class="stat card glass"><b id="sSE">--</b><small>近 7 天效率</small></div>
         <div class="stat card glass"><b id="sSOL">--</b><small>平均入睡</small></div>
-        <div class="stat card glass"><b id="sDays">--</b><small>已记录天数</small></div>
+        <div class="stat card glass"><b id="sDays">--</b><small>累计记录</small></div>
       </div>
 
       <div class="card glass">
         <div class="row" style="margin-bottom:14px">
           <div>
-            <h2 style="margin-bottom:6px">今天的日记</h2>
+            <h2 style="margin-bottom:6px">昨晚的日记</h2>
             <p id="todayHint" class="dim">还没记录昨晚睡得怎么样</p>
           </div>
         </div>
@@ -103,11 +105,13 @@
         <h2>睡眠效率 SE</h2>
         <p class="faint" style="font-size:12.5px">虚线是 85% 目标线，连续 7 天低于它就要缩窗口</p>
         <svg class="chart" id="chartSE" viewBox="0 0 320 150" preserveAspectRatio="none"></svg>
+        <div class="chartEmpty" id="chartSEEmpty" hidden>还没有足够记录，先记 3 晚再看趋势</div>
       </div>
       <div class="card glass">
         <h2>在床 vs 实睡</h2>
         <p class="faint" style="font-size:12.5px">金色是在床时间，绿色是真正睡着的部分</p>
         <svg class="chart" id="chartTIB" viewBox="0 0 320 150" preserveAspectRatio="none"></svg>
+        <div class="chartEmpty" id="chartTIBEmpty" hidden>等到有数据，这里会显示每天在床与实睡的对比</div>
       </div>
       <div class="card glass" id="titrCard">
         <h2>窗口滴定建议</h2>
@@ -244,7 +248,11 @@
     <div class="field">
       <label>API Key</label>
       <input id="sKey" type="password" placeholder="sk-…" autocomplete="off">
-      <div class="hint">只存在这台手机上，不上传服务器。请求直接从手机发往模型服务商。</div>
+      <div class="hint">只存在这台手机上，以 AES-GCM 加密写入本地库；请求从手机直连服务商，不经任何服务器。</div>
+      <div class="row" style="margin-top:10px">
+        <span class="faint" style="font-size:12px" id="keyState">还没有 Key</span>
+        <button class="btn ghost" id="btnClearKey" style="padding:8px 14px;font-size:12.5px">清除 Key</button>
+      </div>
     </div>
 
     <h3 style="font-size:14px;margin:22px 0 12px;color:var(--ink-dim)">滴定</h3>
@@ -267,7 +275,7 @@
   </div>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="vendor/dexie.min.js"></script>
 <script src="app.js"></script>
