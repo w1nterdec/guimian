@@ -1,0 +1,7 @@
+{
+  "appId": "com.zx.guimian",
+  "appName": "归眠",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#0a0c11" },
+  "server": { "androidScheme": "https" }
+}

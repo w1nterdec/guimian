@@ -1,0 +1,43 @@
+# ---- 依赖 ----
+node_modules/
+npm-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# ---- 构建产物 ----
+dist-ssr/
+*.local
+android/app/build/
+android/build/
+android/capacitor-cordova-android-plugins/
+android/.gradle/
+android/local.properties
+android/.cxx/
+android/.externalNativeBuild/
+*.apk
+*.aab
+*.aar
+*.ap_
+*.dex
+*.class
+
+# ---- Capacitor 生成文件 ----
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/app/src/main/res/xml/config.xml
+
+# ---- IDE / 编辑器 ----
+.idea/
+.vscode/
+*.iml
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# ---- 密钥（切勿提交） ----
+*.jks
+*.keystore
+.env
+.env.*

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
+<meta name="theme-color" content="#0a0c11">
+<title>归眠 · CBT-I 睡眠教练</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="bg"><i></i><i></i><i></i></div>
+<div class="grain"></div>
+
+<div class="app">
+  <header>
+    <div class="brand">
+      <h1>归眠</h1><small>CBT-I</small>
+    </div>
+    <button class="icon-btn" id="btnSettings" aria-label="设置">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="3.2"/>
+        <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.05A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.05A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.05A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.05a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.05a1.7 1.7 0 0 0-1.55 1z"/>
+      </svg>
+    </button>
+  </header>
+
+  <main>
+    <!-- ============ 今晚 ============ -->
+    <section class="view on" id="v-tonight">
+      <div class="card glass tonight">
+        <div class="eyebrow">今晚推荐上床时间</div>
+        <div class="bigtime" id="bedTime">--:--</div>
+        <div class="countdown" id="countdown">载入中…</div>
+        <div class="barLabel" id="barLabel">最后一晚的窗口占用</div>
+        <div class="window" id="windowBar">
+          <i class="slept" style="width:0%"></i><i class="window" style="width:100%"></i>
+        </div>
+        <div class="legend">
+          <div><b id="lgSleep">—</b><span>最后一晚实睡</span></div>
+          <div><b id="lgWindow">7h</b><span>目标窗口</span></div>
+        </div>
+        <div class="barKey">
+          <span><i class="k-slept"></i>实睡</span>
+          <span><i class="k-awake"></i>呆躺没睡</span>
+          <span><i class="k-win"></i>窗口空余</span>
+        </div>
+      </div>
+
+      <div class="grid" style="margin-bottom:14px">
+        <div class="stat card glass"><b id="sSE">--</b><small>近 7 天效率</small></div>
+        <div class="stat card glass"><b id="sSOL">--</b><small>平均入睡</small></div>
+        <div class="stat card glass"><b id="sDays">--</b><small>已记录天数</small></div>
+      </div>
+
+      <div class="card glass">
+        <div class="row" style="margin-bottom:14px">
+          <div>
+            <h2 style="margin-bottom:6px">今天的日记</h2>
+            <p id="todayHint" class="dim">还没记录昨晚睡得怎么样</p>
+          </div>
+        </div>
+        <button class="btn primary block" id="btnRecord">记录昨晚</button>
+      </div>
+
+      <div class="card glass" id="adviceCard" hidden>
+        <h2>本周调整</h2>
+        <p id="adviceText" style="color:var(--ink);font-size:15px;line-height:1.65;margin-top:8px"></p>
+        <button class="btn ghost block" id="btnAdoptHome" style="margin-top:14px;font-size:14px" hidden></button>
+      </div>
+
+      <div class="card glass" style="padding:16px 18px">
+        <div class="row" style="align-items:flex-start;gap:12px">
+          <div style="flex:1;min-width:0">
+            <h2 style="margin-bottom:8px">睡眠卫生</h2>
+            <p id="tipText" style="color:var(--ink-dim);font-size:13.5px;line-height:1.6"></p>
+          </div>
+          <span class="faint" style="font-size:10.5px;flex:none;padding-top:2px;letter-spacing:.1em">每日一条</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ 日记 ============ -->
+    <section class="view" id="v-diary">
+      <div class="card glass" style="padding:16px 18px">
+        <div class="row">
+          <div><h2 style="margin:0 0 3px">睡眠日记</h2>
+            <p class="faint" style="font-size:12.5px">一天一条，坚持 7 天才开始滴定</p></div>
+          <button class="btn ghost" id="btnAdd" style="padding:11px 16px;font-size:13.5px">+ 补记</button>
+        </div>
+      </div>
+      <div class="list" id="diaryList"></div>
+      <div class="empty" id="diaryEmpty" hidden>
+        <svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18" stroke="currentColor"/></svg>
+        <div>还没有记录。<br>点右上角「补记」，把昨晚填进去。</div>
+      </div>
+    </section>
+
+    <!-- ============ 趋势 ============ -->
+    <section class="view" id="v-trend">
+      <div class="card glass">
+        <h2>睡眠效率 SE</h2>
+        <p class="faint" style="font-size:12.5px">虚线是 85% 目标线，连续 7 天低于它就要缩窗口</p>
+        <svg class="chart" id="chartSE" viewBox="0 0 320 150" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card glass">
+        <h2>在床 vs 实睡</h2>
+        <p class="faint" style="font-size:12.5px">金色是在床时间，绿色是真正睡着的部分</p>
+        <svg class="chart" id="chartTIB" viewBox="0 0 320 150" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="card glass" id="titrCard">
+        <h2>窗口滴定建议</h2>
+        <div class="row" style="margin-top:10px;align-items:flex-start">
+          <div style="flex:1">
+            <p id="titrText" style="color:var(--ink);font-size:15px;line-height:1.6"></p>
+            <p class="faint" id="titrSub" style="font-size:12.5px;margin-top:8px"></p>
+          </div>
+          <div style="text-align:right;flex:none">
+            <div class="mono" style="font-size:26px;font-weight:300;color:var(--gold)" id="titrWindow">7h</div>
+            <div class="faint" style="font-size:10.5px;letter-spacing:.06em">建议窗口</div>
+          </div>
+        </div>
+        <button class="btn ghost block" id="btnAdoptTrend" style="margin-top:14px;font-size:14px" hidden></button>
+      </div>
+    </section>
+
+    <!-- ============ 教练 ============ -->
+    <section class="view" id="v-coach">
+      <div class="chat" id="chat"></div>
+      <div class="empty" id="chatEmpty">
+        <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>
+        <div>我是你的 CBT-I 教练。<br>会读你的日记数据，只给可执行的指令。<br><br>
+          没配 API Key 的话，先去设置里填一个。</div>
+      </div>
+      <div class="composer glass">
+        <textarea id="input" rows="1" placeholder="说说昨晚… 或问：今晚该几点上床？"></textarea>
+        <button class="send" id="btnSend" aria-label="发送">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M12 19V5M5 12l7-7 7 7"/></svg>
+        </button>
+      </div>
+    </section>
+  </main>
+</div>
+
+<nav class="tabbar">
+  <button class="tab on" data-view="tonight">
+    <svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>今晚
+  </button>
+  <button class="tab" data-view="diary">
+    <svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg>日记
+  </button>
+  <button class="tab" data-view="trend">
+    <svg viewBox="0 0 24 24"><path d="M3 17l5-6 4 3 4-7 5 5"/></svg>趋势
+  </button>
+  <button class="tab" data-view="coach">
+    <svg viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9 9 0 0 1-3.9-.9L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3a8.4 8.4 0 0 1 9 8.5z"/></svg>教练
+  </button>
+</nav>
+
+<!-- 记录弹层 -->
+<div class="sheet-wrap" id="entrySheet">
+  <div class="mask" data-close></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <h3 id="entryTitle">记录昨晚</h3>
+    <div class="field">
+      <label>日期（哪一晚）</label>
+      <input type="date" id="fDate">
+    </div>
+    <div class="two">
+      <div class="field"><label>关灯时间</label><input type="time" id="fLightsOut" value="23:30"></div>
+      <div class="field"><label>起床时间</label><input type="time" id="fWake" value="08:00"></div>
+    </div>
+    <div class="two">
+      <div class="field"><label>入睡用时（分钟）</label><input type="number" id="fSOL" inputmode="numeric" value="20" min="0" max="600"></div>
+      <div class="field"><label>夜里总共清醒（分钟）</label><input type="number" id="fWASO" inputmode="numeric" value="15" min="0" max="600"></div>
+    </div>
+    <div class="two">
+      <div class="field"><label>夜醒次数</label><input type="number" id="fAwake" inputmode="numeric" value="1" min="0" max="20"></div>
+      <div class="field"><label>午睡（分钟）</label><input type="number" id="fNap" inputmode="numeric" value="0" min="0" max="300"></div>
+    </div>
+    <div class="field">
+      <label>白天精神（1–10）</label>
+      <div class="seg" id="segMood">
+        <button type="button" data-v="3">差</button>
+        <button type="button" data-v="5">一般</button>
+        <button type="button" class="on" data-v="7">还行</button>
+        <button type="button" data-v="9">很好</button>
+      </div>
+    </div>
+    <div class="row" style="margin-bottom:16px">
+      <span class="faint" style="font-size:13px">咖啡因 / 酒精</span>
+      <div class="seg" style="flex:0 0 auto" id="segSub">
+        <button type="button" class="on" data-v="0">都没有</button>
+        <button type="button" data-v="1">咖啡</button>
+        <button type="button" data-v="2">酒</button>
+      </div>
+    </div>
+    <div class="field">
+      <label>备注（可选）</label>
+      <textarea id="fNote" placeholder="比如：加班到 11 点 / 半夜被吵醒两次"></textarea>
+    </div>
+    <div class="row">
+      <button class="btn ghost" id="btnDeleteEntry" hidden>删除</button>
+      <button class="btn primary" id="btnSaveEntry" style="flex:1">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置弹层 -->
+<div class="sheet-wrap" id="settingsSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <h3>设置</h3>
+    <div class="two">
+      <div class="field"><label>固定起床时间</label><input type="time" id="sWake" value="08:00"></div>
+      <div class="field"><label>睡眠窗口（小时）</label><input type="number" id="sWindow" step="0.25" min="5" max="10" value="7"></div>
+    </div>
+    <p class="hint" style="margin-bottom:18px">
+      窗口以「实睡时长」为准，最低 5 小时。起床时间必须固定，只动上床时间——这是 CBT-I 的硬规则。
+    </p>
+
+    <h3 style="font-size:14px;margin:22px 0 12px;color:var(--ink-dim)">AI 教练</h3>
+    <div class="field">
+      <label>服务商</label>
+      <select id="sProvider">
+        <option value="deepseek">DeepSeek</option>
+        <option value="bailian">阿里百炼</option>
+        <option value="openai">OpenAI</option>
+        <option value="custom">自定义</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>接口地址</label>
+      <input id="sBase" placeholder="https://api.deepseek.com/v1" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>模型</label>
+      <input id="sModel" placeholder="deepseek-chat" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>API Key</label>
+      <input id="sKey" type="password" placeholder="sk-…" autocomplete="off">
+      <div class="hint">只存在这台手机上，不上传服务器。请求直接从手机发往模型服务商。</div>
+    </div>
+
+    <h3 style="font-size:14px;margin:22px 0 12px;color:var(--ink-dim)">滴定</h3>
+    <p class="hint" style="margin:-4px 0 14px" id="adoptHint">CBT-I 是每周调一次，采纳后 7 天内不再给新建议。</p>
+    <button class="btn ghost block" id="btnResetAdopt" style="font-size:14px;margin-bottom:18px">重置滴定节奏</button>
+
+    <h3 style="font-size:14px;margin:22px 0 12px;color:var(--ink-dim)">数据</h3>
+    <div class="row" style="gap:10px;margin-bottom:12px">
+      <button class="btn ghost" id="btnExport" style="flex:1;font-size:14px">导出 JSON</button>
+      <button class="btn ghost" id="btnImport" style="flex:1;font-size:14px">导入</button>
+    </div>
+    <input type="file" id="fileImport" accept="application/json" hidden>
+    <button class="btn danger block" id="btnWipe" style="font-size:14px">清空全部记录</button>
+    <p class="faint" style="font-size:11.5px;text-align:center;margin:18px 0 0">
+      归眠 v1.0 · 数据只在本机 · 不替代医生诊断
+    </p>
+    <div class="saveBar">
+      <button class="btn primary block" id="btnSaveSettings">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="vendor/dexie.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
