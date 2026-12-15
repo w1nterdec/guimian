@@ -1766,14 +1766,13 @@ async function loadV3() {
 }
 
 /* ---------------- ISI ---------------- */
-const ISI_DUE_DAYS = 14;
+const ISI_DUE_DAYS = C.ISI_DUE_DAYS;
 const isiLatest = () => isiList.length ? isiList[isiList.length - 1] : null;
 const isiBaseline = () => (isiList.length ? isiList[0] : null);
 
 function isiDue() {
   const last = isiLatest();
-  if (!last) return true;
-  return C.dayDiff(last.date, todayISO()) >= ISI_DUE_DAYS - (Number(settings.isiSnoozeDays) || 0);
+  return C.isiDue(last ? last.date : null, Number(settings.isiSnoozeDays) || 0, todayISO());
 }
 
 function renderIsiCard() {
@@ -1781,12 +1780,12 @@ function renderIsiCard() {
   if (!card) return;
   const due = isiDue();
   const snoozed = Number(settings.isiSnoozeCount) || 0;
-  card.hidden = !due || snoozed >= 2;
+  card.hidden = !due;                    // 卡片只由是否到期决定；延后两次后卡片常驻，不再永久消失
   const last = isiLatest();
   $('#isiCardSub').textContent = last
     ? `上次 ${last.date}，总分 ${last.total}；每两周评估一次`
     : '第一次评估会作为基线，之后每两周对比一次';
-  $('#btnSnoozeIsi').hidden = snoozed >= 2;
+  $('#btnSnoozeIsi').hidden = snoozed >= 2;   // 满两次只隐藏延后按钮
 }
 
 function buildIsiSheet() {

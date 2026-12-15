@@ -31,6 +31,9 @@
   /* 本地提醒 ID 分段（互不重叠）：晨间 1100+d / 睡前 1200+d（d=0..6）/ ISI 1300 / 每周 1400 */
   const REMINDER_IDS = { diary: 1100, bedtime: 1200, isi: 1300, weekly: 1400, days: 7 };
 
+  /* ISI 每 14 天到期；可延后 3 天、最多两次 */
+  const ISI_DUE_DAYS = 14;
+
   /* ---------------- 时间工具 ---------------- */
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -338,6 +341,13 @@
     return { delta, text: '变化在测量误差范围内' };
   }
 
+  /** 是否到期：没做过 → 立即到期；之后 dayDiff ≥ 14 + 已延后天数（延后是推后，不是提前） */
+  function isiDue(lastDate, snoozeDays = 0, today) {
+    if (!lastDate) return true;
+    const s = Math.max(0, Math.round(Number(snoozeDays) || 0));
+    return dayDiff(lastDate, today) >= ISI_DUE_DAYS + s;
+  }
+
   /* ---------------- ESS 白天嗜睡量表 ---------------- */
   const ESS_SCENES = [
     '坐着阅读时', '看电视时', '在公共场所静坐时', '乘车 1 小时（不含休息）',
@@ -487,11 +497,11 @@
 
   /* ---------------- 导出 ---------------- */
   const api = {
-    LIMITS, GATE, FLOOR, REMINDER_IDS,
+    LIMITS, GATE, FLOOR, REMINDER_IDS, ISI_DUE_DAYS,
     pad, todayISO, parseDateISO, parseHM, normMin, toHM, fmtDur, clampNum, clamp, dayDiff, minutesBetween,
     reminderId, reminderIds,
     analyze, entriesInRange, statsFor, sampleGate, lockState, titration, guardAI, sanitizeEntry,
-    ISI_ITEMS, ISI_OPTIONS, isiTotal, isiSeverity, isiInterpret,
+    ISI_ITEMS, ISI_OPTIONS, isiTotal, isiSeverity, isiInterpret, isiDue,
     ESS_SCENES, ESS_OPTIONS, essTotal, essLevel,
     SCREENING_QUESTIONS, screeningLevel,
     adherence, streakDays, stimulusControlRate, correlations,
