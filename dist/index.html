@@ -9,7 +9,7 @@
 <title>归眠 · CBT-I 睡眠教练</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=302">
+<link rel="stylesheet" href="style.css?v=303">
 </head>
 <body>
 
@@ -620,10 +620,16 @@
       <button class="btn outlined" id="btnExport" style="flex:1">导出备份</button>
       <button class="btn outlined" id="btnImport" style="flex:1">导入备份</button>
     </div>
-    <input type="file" id="fileImport" accept="application/json" hidden>
-    <button class="btn danger block" id="btnWipe">清空全部记录</button>
+    <button class="btn text sm block" id="btnImportPaste" style="margin-bottom:8px">粘贴文本导入</button>
+    <input type="file" id="fileImport" accept="application/json,.json" hidden>
 
-    <p class="t-label-sm faint" style="text-align:center;margin-top:20px" id="aboutLine">归眠 v3.0.1 · 数据只在本机 · 不替代医生诊断</p>
+    <div class="section-title"><h2>本机备份</h2></div>
+    <p class="t-label-sm faint" style="margin-bottom:8px">每天首次打开自动留一份；导入、清空、恢复前也会先留底。最多 5 份，只存在这台手机上。</p>
+    <button class="btn outlined block" id="btnSnapshotNow" style="margin-bottom:8px">立即备份一份</button>
+    <div id="snapshotList" style="margin-bottom:12px"></div>
+    <button class="btn danger block" id="btnWipe">清空全部记录（清空前自动备份）</button>
+
+    <p class="t-label-sm faint" style="text-align:center;margin-top:20px" id="aboutLine">归眠 v3.0.2 · 数据只在本机 · 不替代医生诊断</p>
 
     <div class="saveBar">
       <button class="btn filled block" id="btnSaveSettings">保存设置</button>
@@ -813,10 +819,41 @@
   </div>
 </div>
 
+<!-- ============ 备份文本（复制兜底） ============ -->
+<div class="sheet-wrap" id="backupTextSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="backupTextTitle">
+    <div class="grab"></div>
+    <h3 id="backupTextTitle">备份文本</h3>
+    <p class="sheet-sub" id="backupTextName">guimian-YYYY-MM-DD.json</p>
+    <p class="t-label-sm faint">系统分享不可用时，可以复制这段文本，粘贴到备忘录或聊天文件传输助手保存；恢复时用设置 →「粘贴文本导入」。</p>
+    <textarea id="backupText" class="backup-textarea" readonly spellcheck="false" aria-label="备份 JSON 文本"></textarea>
+    <div class="saveBar">
+      <button class="btn text" data-close>关闭</button>
+      <button class="btn filled" id="btnCopyBackup" style="flex:1">复制全部</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 粘贴文本导入 ============ -->
+<div class="sheet-wrap" id="importTextSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="importTextTitle">
+    <div class="grab"></div>
+    <h3 id="importTextTitle">粘贴文本导入</h3>
+    <p class="sheet-sub">把之前复制的备份 JSON 粘贴到这里。导入前会自动在本机留一份备份。</p>
+    <textarea id="importText" class="backup-textarea" placeholder='{"app":"guimian",...}' spellcheck="false" aria-label="粘贴备份 JSON"></textarea>
+    <div class="saveBar">
+      <button class="btn text" data-close>取消</button>
+      <button class="btn filled" id="btnDoImportText" style="flex:1">导入</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="vendor/dexie.min.js"></script>
-<script src="core.js?v=302"></script>
-<script src="app.js?v=302"></script>
+<script src="core.js?v=303"></script>
+<script src="app.js?v=303"></script>
 </body>
 </html>

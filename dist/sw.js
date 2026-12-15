@@ -8,13 +8,13 @@
    - API 请求（/chat/completions）：完全不接管，直接走网络
 */
 
-const VERSION = 'guimian-v3.7';
+const VERSION = 'guimian-v3.8';
 const PRECACHE = [
   './',
   'index.html',
-  'style.css?v=302',
-  'core.js?v=302',
-  'app.js?v=302',
+  'style.css?v=303',
+  'core.js?v=303',
+  'app.js?v=303',
   'manifest.webmanifest',
   'icon-192.png',
   'icon-512.png',

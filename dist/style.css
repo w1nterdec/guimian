@@ -751,3 +751,23 @@ input, select, textarea { font-family: inherit; }
 @media (max-width: 360px) {
   .module-grid { grid-template-columns: 1fr; }
 }
+
+/* ============ v3.0.2：本机备份列表 / 备份文本 ============ */
+.snap-item {
+  display: flex; align-items: center; gap: var(--sp-2);
+  padding: 10px 0; border-bottom: 1px solid var(--md-outline-variant);
+}
+.snap-item:last-child { border-bottom: none; }
+.snap-main { flex: 1; min-width: 0; }
+.snap-title { font-size: 14px; color: var(--md-on-surface); line-height: 1.4; }
+.snap-sub { font-size: 12px; color: var(--md-on-surface-variant); margin-top: 2px; }
+.snap-item .btn { height: 36px; padding: 0 var(--sp-2); flex: none; }
+.backup-textarea {
+  width: 100%; min-height: 140px; max-height: 40vh; resize: vertical;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--md-on-surface); background: var(--md-surface-container-lowest);
+  border: 1px solid var(--md-outline-variant); border-radius: var(--r-sm);
+  padding: var(--sp-3); margin: var(--sp-2) 0 var(--sp-3);
+  box-sizing: border-box;
+}
+.backup-textarea:focus { outline: 2px solid var(--md-primary); outline-offset: -1px; }

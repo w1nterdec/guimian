@@ -854,6 +854,7 @@ function fillSettingsUI() {
   $('#keyState').textContent = settings.key ? 'Key 已加密保存在本机' : '还没有 Key';
   applyTheme();
   renderDataInfo();
+  renderSnapshots();
 }
 
 async function renderDataInfo() {
@@ -866,16 +867,19 @@ async function renderDataInfo() {
     ? `${snapAt.getFullYear()}/${pad(snapAt.getMonth() + 1)}/${pad(snapAt.getDate())} ${pad(snapAt.getHours())}:${pad(snapAt.getMinutes())}`
       + `（${snap.v.count ?? '?'} 条${snap.v.verified ? '，已校验' : ''}）`
     : '无';
+  const localTxt = snapshots.length
+    ? `本机备份 ${snapshots.length} 份（最近 ${snapTimeText(snapshots[0].at)}）`
+    : '本机备份：暂无';
 
   if (!entries.length) {
     box.innerHTML = `还没有记录，导入旧备份也可以。<br>
-      <span class="faint">升级快照：${snapTxt} · 最近导出：${lastBackupText()}</span>`;
+      <span class="faint">升级快照：${snapTxt} · 最近导出：${lastBackupText()}<br>${localTxt}</span>`;
     return;
   }
   const first = entries[0].date, last = entries[entries.length - 1].date;
   box.innerHTML = `共 <b>${entries.length}</b> 晚<br>
     最早 ${first} · 最晚 ${last}<br>
-    <span class="faint">升级快照：${snapTxt} · 最近导出：${lastBackupText()}</span>`;
+    <span class="faint">升级快照：${snapTxt} · 最近导出：${lastBackupText()}<br>${localTxt}</span>`;
 }
 
 function lastBackupText() {
@@ -1510,11 +1514,17 @@ async function sendChat(text) {
   if (autoFollow) scrollChatToBottom();
 }
 
-/* ---------------- 导入 / 导出 ---------------- */
+/* ---------------- 导入 / 导出 / 本机备份 ---------------- */
 const sanitizeEntry = (raw) => C.sanitizeEntry(raw);
+const SNAP_MAX = 5;
+const SNAP_KINDS = {
+  auto: '每日自动备份', manual: '手动备份', preImport: '导入前自动备份',
+  preWipe: '清空前自动备份', preRestore: '恢复前自动备份',
+};
+let snapshots = [];
 
-async function exportData() {
-  const payload = {
+function buildBackup() {
+  return {
     app: 'guimian',
     version: LIMITS.DATA_VERSION,
     exportedAt: new Date().toISOString(),
@@ -1529,49 +1539,235 @@ async function exportData() {
     thoughts,
     hygiene,
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `guimian-${todayISO()}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+function backupSizeText(bytes) {
+  if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  return Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+function snapTimeText(at) {
+  const d = new Date(at);
+  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function sameDay(a, b) {
+  const x = new Date(a), y = new Date(b);
+  return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
+}
+
+/** 在本机存一份完整备份（不含 API Key），最多保留 SNAP_MAX 份 */
+async function saveSnapshot(kind = 'manual', label, sig) {
+  const payload = buildBackup();
+  const bytes = new Blob([JSON.stringify(payload)]).size;
+  const item = {
+    id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    at: Date.now(), kind, label: label || SNAP_KINDS[kind] || '本机备份',
+    bytes, count: payload.entries.length, sig: sig || '',
+    payload,
+  };
+  snapshots = [item, ...snapshots].slice(0, SNAP_MAX);
+  await db.kv.put({ k: 'snapshots', v: snapshots });
+  renderSnapshots();
+  renderDataInfo();
+  return item;
+}
+
+function snapSig() {
+  const lastEntry = entries.length ? entries[entries.length - 1].date : '';
+  const msgs = chatSessions.reduce((n, s) => n + (s.messages ? s.messages.length : 0), 0);
+  return [entries.length, lastEntry, isiList.length, essList.length, screening ? screening.at : 0,
+    thoughts.length, hygiene ? hygiene.weekKey : '', titrationLog.length, msgs].join('|');
+}
+
+/** 每天首次打开自动备份一次（空库不备份）；今天已有自动备份、或内容与已有快照一致就跳过 */
+async function maybeAutoSnapshot() {
+  const now = Date.now();
+  if (snapshots.some((s) => s.kind === 'auto' && sameDay(s.at, now))) return;
+  const sig = snapSig();
+  if (snapshots.some((s) => s.sig === sig && s.count === entries.length)) return;
+  if (!entries.length && !chatSessions.some((s) => s.messages && s.messages.length)) return;
+  await saveSnapshot('auto', SNAP_KINDS.auto, sig);
+}
+
+function renderSnapshots() {
+  const box = $('#snapshotList');
+  if (!box) return;
+  box.innerHTML = '';
+  if (!snapshots.length) {
+    const p = document.createElement('p');
+    p.className = 't-label-sm faint';
+    p.textContent = '还没有本机备份；点上面的按钮可以立刻存一份。';
+    box.appendChild(p);
+    return;
+  }
+  snapshots.forEach((s) => {
+    const row = document.createElement('div');
+    row.className = 'snap-item';
+    const main = document.createElement('div');
+    main.className = 'snap-main';
+    const title = document.createElement('div');
+    title.className = 'snap-title';
+    title.textContent = `${s.label || '本机备份'} · ${snapTimeText(s.at)}`;
+    const sub = document.createElement('div');
+    sub.className = 'snap-sub';
+    sub.textContent = `${s.count ?? 0} 条日记 · ${backupSizeText(s.bytes || 0)}`;
+    main.appendChild(title);
+    main.appendChild(sub);
+    const restore = document.createElement('button');
+    restore.className = 'btn text sm';
+    restore.textContent = '恢复';
+    restore.addEventListener('click', () => restoreSnapshot(s.id));
+    const del = document.createElement('button');
+    del.className = 'btn text sm';
+    del.textContent = '删除';
+    del.addEventListener('click', () => deleteSnapshot(s.id));
+    row.appendChild(main);
+    row.appendChild(restore);
+    row.appendChild(del);
+    box.appendChild(row);
+  });
+}
+
+async function deleteSnapshot(id) {
+  const s = snapshots.find((x) => x.id === id);
+  if (!s) return;
+  if (!confirm(`删除 ${snapTimeText(s.at)} 的${s.label || '本机备份'}？`)) return;
+  snapshots = snapshots.filter((x) => x.id !== id);
+  await db.kv.put({ k: 'snapshots', v: snapshots });
+  renderSnapshots();
+  renderDataInfo();
+  toast('已删除');
+}
+
+async function restoreSnapshot(id) {
+  const s = snapshots.find((x) => x.id === id);
+  if (!s) return;
+  if (!confirm(`恢复到 ${snapTimeText(s.at)} 的备份？当前数据会先自动存一份。`)) return;
+  if (entries.length || chatSessions.some((x) => x.messages && x.messages.length)) {
+    await saveSnapshot('preRestore', SNAP_KINDS.preRestore);
+  }
+  const res = await applyImport(s.payload);
+  if (!res.ok) { toast(res.msg, 3600); return; }
+  toast(`已恢复 ${snapTimeText(s.at)} 的备份：${res.count} 条日记`, 3600);
+}
+
+/* 导出：Android 内先写缓存文件再走系统分享（WebView 里 a[download] 不生效）；浏览器走下载；否则给可复制的文本 */
+async function markBackedUp() {
   lastBackupAt = Date.now();
   await db.kv.put({ k: 'lastBackupAt', v: lastBackupAt });
   renderDataInfo();
+}
+
+function downloadText(json, filename) {
+  const blob = new Blob([json], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+function openBackupText(json, filename) {
+  const ta = $('#backupText');
+  if (ta) ta.value = json;
+  const name = $('#backupTextName');
+  if (name) name.textContent = filename;
+  openSheet('#backupTextSheet');
+}
+
+async function exportData() {
+  const json = JSON.stringify(buildBackup(), null, 2);
+  const filename = `guimian-${todayISO()}.json`;
+  const plugins = window.Capacitor?.Plugins || {};
+  const FS = plugins.Filesystem;
+  const Share = plugins.Share;
+  const native = !!(window.Capacitor?.isNativePlatform?.() || window.Capacitor?.isNative);
+
+  if (FS?.writeFile) {
+    let uri = null;
+    try {
+      const out = await FS.writeFile({
+        path: `guimian-backups/${filename}`,
+        data: json,
+        directory: 'CACHE',
+        encoding: 'utf8',
+        recursive: true,
+      });
+      uri = out?.uri || null;
+    } catch (err) {
+      console.warn('写备份缓存失败，改用其它方式：', err && err.message);
+    }
+    if (uri && Share?.share) {
+      try {
+        await Share.share({ title: '归眠备份', text: filename, files: [uri], dialogTitle: '保存或发送归眠备份' });
+        await markBackedUp();
+        toast('已导出');
+        return;
+      } catch (err) {
+        const msg = String((err && err.message) || err || '');
+        if (/cancel/i.test(msg)) { toast('已取消'); return; }
+        console.warn('系统分享失败：', msg);
+      }
+    }
+    if (uri) {         // 写成功了但没法分享：告诉用户文件在缓存里，同时给文本兜底
+      await markBackedUp();
+      openBackupText(json, filename);
+      toast('已生成备份，可复制文本保存');
+      return;
+    }
+  }
+
+  if (native) {        // 原生环境但没有插件：显示可复制的备份文本
+    openBackupText(json, filename);
+    return;
+  }
+
+  downloadText(json, filename);
+  await markBackedUp();
   toast('已导出');
 }
 
-async function importData(file) {
-  if (file.size > LIMITS.IMPORT_MAX_BYTES) { toast('文件太大（超过 10 MB）', 3000); return; }
-  let d;
+async function copyBackupText() {
+  const ta = $('#backupText');
+  if (!ta || !ta.value) return;
   try {
-    d = JSON.parse(await file.text());
+    await navigator.clipboard.writeText(ta.value);
+    toast('备份内容已复制');
   } catch {
-    toast('不是合法的 JSON 文件', 3000);
-    return;
+    ta.focus();
+    ta.select();
+    try { document.execCommand('copy'); toast('备份内容已复制'); }
+    catch { toast('复制失败，请长按全选后复制', 3200); }
   }
-  if (d?.app !== 'guimian') { toast('不是归眠的备份文件', 3000); return; }
-  if (Number(d.version) > LIMITS.DATA_VERSION) {
-    toast('备份来自更新版本的归眠，请先升级 App', 3200);
-    return;
-  }
-  if (!Array.isArray(d.entries)) { toast('文件里没有日记数据'); return; }
+}
 
+function validateBackup(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return '不是归眠的备份文件';
+  if (d.app !== 'guimian') return '不是归眠的备份文件';
+  if (Number(d.version) > LIMITS.DATA_VERSION) return '备份来自更新版本的归眠，请先升级 App';
+  if (!Array.isArray(d.entries)) return '文件里没有日记数据';
+  return null;
+}
+
+/** 应用一份已通过校验的备份；不做导入前自动备份（由调用方决定） */
+async function applyImport(d) {
   const clean = [];
   let skipped = 0;
   for (const raw of d.entries) {
     const ok = sanitizeEntry(raw);
     if (ok) clean.push(ok); else skipped++;
   }
-  if (!clean.length) { toast(`没有可用记录（跳过 ${skipped} 条）`, 3200); return; }
+  if (!clean.length) return { ok: false, msg: `没有可用记录（跳过 ${skipped} 条）` };
 
   try {
     await db.transaction('rw', db.entries, async () => {
       await db.entries.bulkPut(clean);
     });
   } catch (err) {
-    toast('写入失败，已回滚：' + err.message, 4000);
-    return;
+    return { ok: false, msg: '写入失败，已回滚：' + err.message };
   }
 
   if (d.settings && typeof d.settings === 'object') {
@@ -1669,11 +1865,52 @@ async function importData(file) {
   applyTheme();
   renderAll();
   renderChat();
-  toast(`导入成功 ${clean.length} 条${skipped ? `，跳过 ${skipped} 条` : ''}${dropped ? `，量表弃用 ${dropped} 条` : ''}`, 3600);
+  return { ok: true, count: clean.length, skipped, dropped };
+}
+
+async function importBackup(d) {
+  const bad = validateBackup(d);
+  if (bad) { toast(bad, 3400); return false; }
+  if (entries.length || chatSessions.some((s) => s.messages && s.messages.length)) {
+    await saveSnapshot('preImport', SNAP_KINDS.preImport);     // 导入会覆盖同名日记，先留底
+  }
+  const res = await applyImport(d);
+  if (!res.ok) { toast(res.msg, 3600); return false; }
+  toast(`导入成功 ${res.count} 条${res.skipped ? `，跳过 ${res.skipped} 条` : ''}${res.dropped ? `，量表弃用 ${res.dropped} 条` : ''}`, 3600);
+  return true;
+}
+
+async function importData(file) {
+  if (file.size > LIMITS.IMPORT_MAX_BYTES) { toast('文件太大（超过 10 MB）', 3000); return false; }
+  let d;
+  try {
+    d = JSON.parse(await file.text());
+  } catch {
+    toast('不是合法的 JSON 文件', 3000);
+    return false;
+  }
+  return importBackup(d);
+}
+
+async function importText(text) {
+  const s = String(text || '').trim();
+  if (!s) { toast('先粘贴备份内容'); return false; }
+  if (new Blob([s]).size > LIMITS.IMPORT_MAX_BYTES) { toast('内容太大（超过 10 MB）', 3000); return false; }
+  let d;
+  try {
+    d = JSON.parse(s);
+  } catch {
+    toast('不是合法的 JSON 文本', 3000);
+    return false;
+  }
+  return importBackup(d);
 }
 
 async function wipeAll() {
-  if (!confirm('清空全部日记和对话？这个操作不能撤销，建议先导出备份。')) return;
+  if (!confirm('清空全部日记和对话？清空前会自动在本机留一份备份，可在「本机备份」里恢复。')) return;
+  if (entries.length || chatSessions.some((s) => s.messages && s.messages.length)) {
+    await saveSnapshot('preWipe', SNAP_KINDS.preWipe);
+  }
   await db.entries.clear();
   await db.kv.delete('chat');
   await db.kv.delete('chatSessions');
@@ -1684,7 +1921,8 @@ async function wipeAll() {
   await loadEntries();
   renderAll();
   renderChat();
-  toast('已清空');
+  renderDataInfo();
+  toast('已清空（清空前已自动备份）', 3400);
 }
 
 /* ---------------- 组装 ---------------- */
@@ -1797,9 +2035,9 @@ const weekKeyOf = (d = new Date()) => {
 };
 
 async function loadV3() {
-  const [isiRow, essRow, scrRow, thoughtRow, hygRow, backupRow] = await Promise.all([
+  const [isiRow, essRow, scrRow, thoughtRow, hygRow, backupRow, snapRow] = await Promise.all([
     db.kv.get('isi'), db.kv.get('ess'), db.kv.get('screening'),
-    db.kv.get('thoughts'), db.kv.get('hygiene'), db.kv.get('lastBackupAt'),
+    db.kv.get('thoughts'), db.kv.get('hygiene'), db.kv.get('lastBackupAt'), db.kv.get('snapshots'),
   ]);
   isiList = Array.isArray(isiRow?.v) ? isiRow.v : [];
   essList = Array.isArray(essRow?.v) ? essRow.v : [];
@@ -1807,6 +2045,9 @@ async function loadV3() {
   thoughts = Array.isArray(thoughtRow?.v) ? thoughtRow.v : [];
   hygiene = hygRow?.v && hygRow.v.weekKey === weekKeyOf() ? hygRow.v : null;
   lastBackupAt = Number(backupRow?.v) || null;
+  snapshots = Array.isArray(snapRow?.v)
+    ? snapRow.v.filter((s) => s && s.id && s.payload && Array.isArray(s.payload.entries)).slice(0, SNAP_MAX)
+    : [];
   reminders = settings.reminders || null;
 }
 
@@ -2773,6 +3014,16 @@ function bind() {
     if (f) importData(f);
     e.target.value = '';
   });
+  $('#btnImportPaste').addEventListener('click', () => { $('#importText').value = ''; openSheet('#importTextSheet'); });
+  $('#btnDoImportText').addEventListener('click', async () => {
+    const ok = await importText($('#importText').value);
+    if (ok) closeSheet('#importTextSheet');
+  });
+  $('#btnSnapshotNow').addEventListener('click', async () => {
+    await saveSnapshot('manual', SNAP_KINDS.manual);
+    toast('已在本机存一份备份');
+  });
+  $('#btnCopyBackup').addEventListener('click', copyBackupText);
   $('#btnWipe').addEventListener('click', wipeAll);
 
   // 采纳确认
@@ -2964,8 +3215,10 @@ function bind() {
   bind();
   renderAll();
   renderChat();
+  renderSnapshots();
   moveDockInd('tonight');
   bindNotificationRouting();
+  maybeAutoSnapshot().catch(() => {});    // 每天首次打开在本机留一份自动备份
   if (LN() && (reminders)) scheduleReminders().catch(() => {});
 
   // 首次进入 v3（或新装）触发一次红旗筛查；跳过会在设置页留标记
@@ -2992,7 +3245,8 @@ function bind() {
       db, analyze, statsFor, titration, sanitizeEntry, sampleGate, guardAI,
       settings: () => settings, reload: loadEntries, openEntry, renderAll,
       setAIReview: (v) => { aiReview = v; renderTrend(); },
-      exportData, importData, dataBrief, reviewPayload,
+      exportData, importData, importText, dataBrief, reviewPayload,
+      snapshots: () => snapshots, saveSnapshot, restoreSnapshot, deleteSnapshot, buildBackup,
       sessions: () => chatSessions, switchSession, newSession, deleteSession,
     };
   }
