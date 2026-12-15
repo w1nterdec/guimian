@@ -1,6 +1,6 @@
 {
   "name": "guimian",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "description": "归眠 · CBT-I 睡眠教练",
   "dependencies": {
