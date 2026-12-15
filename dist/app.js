@@ -8,23 +8,10 @@
 
 'use strict';
 
-/* ---------------- 常量 ---------------- */
-const LIMITS = {
-  MIN_TIB: 120,             // 在床不足 2h 视为填错
-  MAX_TIB: 900,             // 超过 15h 视为填错
-  MIN_WINDOW: 300,          // CBT-I 窗口下限 5h
-  MAX_WINDOW: 600,          // 上限 10h：防止 SE 高时一路放宽
-  ADOPT_LOCK_DAYS: 7,       // 采纳后锁 7 天
-  NOTE_MAX: 500,
-  IMPORT_MAX_BYTES: 10 * 1024 * 1024,
-  REQUEST_TIMEOUT_MS: 60000,
-  DATA_VERSION: 2,
-  LOG_MAX: 100,
-  AI_DAYS: 28,              // AI 评审输入的窗口
-};
-
-/* 样本门槛：7 天内 ≥5 晚，或 14 天内 ≥7 晚，满足其一即可评估 */
-const GATE = { shortDays: 7, shortNeed: 5, longDays: 14, longNeed: 7 };
+/* ---------------- 常量（全部来自 core.js） ---------------- */
+const C = window.GuimianCore;      // 纯逻辑：时间 / 指标 / 滴定 / 护栏 / 量表 / 依从性
+const LIMITS = Object.assign({}, C.LIMITS, { IMPORT_MAX_BYTES: 10 * 1024 * 1024 });
+const GATE = C.GATE;
 
 /* ---------------- 数据库 ---------------- */
 const db = new Dexie('guimian');
@@ -45,6 +32,11 @@ const DEFAULT_SETTINGS = {
   theme: 'system',         // system | dark | light
   pureBlack: false,
   statsRange: 14,          // 7 | 14 | 30 | 90 | 0(全部)
+  // v3 新增
+  reminders: { diary: true, bedtime: true, isi: true, weekly: false },
+  isiSnoozeDays: 0,
+  isiSnoozeCount: 0,
+  chatSessionId: null,
 };
 
 const PROVIDERS = {
@@ -71,11 +63,29 @@ let lastFocused = null;
 let calCursor = new Date(); // 月历当前月份
 let diaryMode = 'cal';
 
+/* v3 新增状态 */
+let screening = null;        // { at, version, answers, level, floorMin }
+let isiList = [];            // [{ date, items:[7], total }]
+let essList = [];            // [{ date, items:[8], total }]
+let thoughts = [];           // [{ id, at, situation, thought, evidence, balanced, before, after }]
+let hygiene = null;          // { weekKey, items:{...} }
+let reminders = null;        // settings.reminders
+let isiDraft = null;
+let lastBackupAt = null;      // 最近导出时间（持久化到 kv）
+
 /* ---------------- 工具 ---------------- */
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const pad = (n) => String(n).padStart(2, '0');
-const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+/* 时间与数值工具统一走 core.js（浏览器与 Node 同一份实现） */
+const pad = C.pad;
+const clamp = C.clamp;
+const todayISO = (offsetDay = 0) => C.todayISO(offsetDay, new Date());
+const parseDateISO = C.parseDateISO;
+const parseHM = C.parseHM;
+const normMin = C.normMin;
+const toHM = C.toHM;
+const fmtDur = C.fmtDur;
+const clampNum = C.clampNum;
 
 function toast(msg, ms = 2400) {
   const t = $('#toast');
@@ -86,44 +96,6 @@ function toast(msg, ms = 2400) {
   t._tid = setTimeout(() => t.classList.remove('on'), ms);
 }
 
-function todayISO(offsetDay = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDay);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-/** 校验 YYYY-MM-DD 是否为真实日期 */
-function parseDateISO(str) {
-  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
-  const [y, m, d] = str.split('-').map(Number);
-  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-  const dt = new Date(str + 'T00:00:00');
-  if (Number.isNaN(dt.getTime())) return null;
-  if (dt.getFullYear() !== y || dt.getMonth() + 1 !== m || dt.getDate() !== d) return null;
-  return str;
-}
-
-/** 严格解析 HH:MM */
-function parseHM(str) {
-  if (typeof str !== 'string') return null;
-  const m = /^(\d{1,2}):(\d{2})$/.exec(str.trim());
-  if (!m) return null;
-  const h = Number(m[1]), mi = Number(m[2]);
-  if (h > 23 || mi > 59) return null;
-  return h * 60 + mi;
-}
-
-const normMin = (min) => ((min % 1440) + 1440) % 1440;
-const toHM = (min) => `${pad(Math.floor(normMin(min) / 60))}:${pad(normMin(min) % 60)}`;
-const fmtDur = (min) => {
-  const h = Math.floor(min / 60), m = Math.round(min % 60);
-  return m ? `${h}h${pad(m)}m` : `${h}h`;
-};
-function clampNum(v, lo, hi, fallback = 0) {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(hi, Math.max(lo, Math.round(n)));
-}
 const wakeMin = () => parseHM(settings.wake) ?? 480;
 const mdLabel = (iso) => {
   const [, m, d] = iso.split('-').map(Number);
@@ -176,151 +148,20 @@ async function openText(sealed) {
   }
 }
 
-/* ---------------- 计算 ---------------- */
-function analyze(e) {
-  const lo = parseHM(e?.lightsOut);
-  const wk = parseHM(e?.wake);
-  if (lo === null || wk === null) return { ...e, valid: false, reason: '时间格式非法' };
+/* ---------------- 计算（薄封装：参数来自当前库与设置） ---------------- */
+const analyze = (e) => C.analyze(e);
 
-  let tib = wk - lo;
-  if (tib <= 0) tib += 1440;
-  if (tib < LIMITS.MIN_TIB) return { ...e, valid: false, reason: '在床时间过短' };
-  if (tib > LIMITS.MAX_TIB) return { ...e, valid: false, reason: '在床时间超过 15 小时' };
+const entriesInRange = (days) => C.entriesInRange(entries, days, todayISO());
+const statsFor = (days) => C.statsFor(entries, days, todayISO());
+const sampleGate = () => C.sampleGate(entries, todayISO());
+const lockState = () => C.lockState(settings, todayISO());
 
-  const sol = clampNum(e.sol, 0, 600, 0);
-  const waso = clampNum(e.waso, 0, 600, 0);
-  const tst = Math.max(0, tib - sol - waso);
-  return {
-    ...e,
-    valid: true,
-    sol, waso,
-    tib, tst,
-    se: tib > 0 ? (tst / tib) * 100 : 0,
-    awakeInBed: tib - tst,
-  };
-}
+/** 红旗筛查抬高的窗口下限（没做筛查时用 300） */
+const floorMin = () => (screening && screening.floorMin) || LIMITS.MIN_WINDOW;
 
-/** 指定范围内的有效记录；days=0 表示全部 */
-function entriesInRange(days) {
-  const today = todayISO();
-  const from = days > 0 ? todayISO(-(days - 1)) : '0000-01-01';
-  return entries
-    .filter((e) => e.date >= from && e.date <= today)
-    .map(analyze)
-    .filter((a) => a.valid);
-}
-
-/** 范围统计（趋势页与今晚页共用） */
-function statsFor(days) {
-  const list = entriesInRange(days);
-  if (!list.length) return null;
-  const avg = (k) => list.reduce((s, x) => s + x[k], 0) / list.length;
-  return {
-    n: list.length, list,
-    se: avg('se'), tib: avg('tib'), tst: avg('tst'), sol: avg('sol'), waso: avg('waso'),
-    best: Math.max(...list.map((x) => x.se)),
-  };
-}
-
-/** 样本门槛：双条件满足其一 */
-function sampleGate() {
-  const n7 = entriesInRange(GATE.shortDays).length;
-  const n14 = entriesInRange(GATE.longDays).length;
-  // 依据哪条门槛通过，就用对应窗口算统计——否则 SE 和门槛口径对不上
-  if (n7 >= GATE.shortNeed) {
-    return { ok: true, n: n7, n7, n14, days: GATE.shortDays, basis: `7 天内 ${n7} 晚` };
-  }
-  if (n14 >= GATE.longNeed) {
-    return { ok: true, n: n14, n7, n14, days: GATE.longDays, basis: `14 天内 ${n14} 晚` };
-  }
-  const need = Math.max(0, GATE.shortNeed - n7);
-  return {
-    ok: false, n: n7, n7, n14,
-    needShort: need,
-    needLong: Math.max(0, GATE.longNeed - n14),
-    days: 0,
-    text: n14 >= 3
-      ? `再记 ${Math.max(0, GATE.longNeed - n14)} 晚（14 天内满 ${GATE.longNeed} 晚）就能评估`
-      : `再记 ${need} 晚（7 天内满 ${GATE.shortNeed} 晚）就能评估`,
-    basis: '',
-  };
-}
-
-function dayDiff(fromISO) {
-  const a = new Date(fromISO + 'T00:00:00');
-  const b = new Date(todayISO() + 'T00:00:00');
-  return Math.round((b - a) / 86400000);
-}
-
-function lockState() {
-  if (!settings.lastAdopt) return { locked: false, left: 0 };
-  const d = dayDiff(settings.lastAdopt);
-  const left = LIMITS.ADOPT_LOCK_DAYS - d;
-  return { locked: d >= 0 && d < LIMITS.ADOPT_LOCK_DAYS, left: Math.max(0, left) };
-}
-
-/** 规则引擎：唯一有权改窗口的裁决者 */
-function titration() {
-  const cur = settings.windowMin;
-  const wake = wakeMin();
-
-  const lock = lockState();
-  if (lock.locked) {
-    return {
-      delta: 0, next: cur, locked: true,
-      text: '本周已调整 · 先稳住',
-      sub: `窗口 ${fmtDur(cur)} 保持不动，${lock.left} 天后再评估`,
-    };
-  }
-
-  const gate = sampleGate();
-  if (!gate.ok) {
-    return {
-      delta: 0, next: cur, locked: false, insufficient: true,
-      text: '样本还不够',
-      sub: gate.text,
-      basis: gate.basis,
-    };
-  }
-
-  const stat = statsFor(gate.days || GATE.shortDays) || statsFor(GATE.longDays);
-  if (!stat) {
-    return { delta: 0, next: cur, text: '还没有记录', sub: `先用 ${fmtDur(cur)} 窗口起步` };
-  }
-
-  let delta = 0, text = '', sub = '';
-  if (stat.se >= 85) {
-    delta = 15;
-    text = '效率高于 85% · 可以放宽';
-    sub = `上床 ${toHM(wake - cur)} → <b>${toHM(wake - cur - delta)}</b>（窗口 +15 分钟）`;
-  } else if (stat.se >= 80) {
-    text = '落在 80–85% · 保持不动';
-    sub = `窗口维持 ${fmtDur(cur)}，起床仍是 ${settings.wake}`;
-  } else {
-    delta = -15;
-    text = '效率低于 80% · 需要收紧';
-    sub = `上床 ${toHM(wake - cur)} → <b>${toHM(wake - cur - delta)}</b>（窗口 −15 分钟，白天更困是正常的）`;
-  }
-
-  let next = cur + delta;
-  let capped = false;
-  if (next > LIMITS.MAX_WINDOW) { next = LIMITS.MAX_WINDOW; capped = true; }
-  if (next < LIMITS.MIN_WINDOW) { next = LIMITS.MIN_WINDOW; capped = true; }
-
-  if (capped && delta !== 0) {
-    if (next === LIMITS.MIN_WINDOW) {
-      text = '已经到 5 小时下限';
-      sub = '窗口不能再缩了。到这个程度，建议找睡眠专科医生评估，别自己硬扛。';
-    } else {
-      text = '已经到 10 小时上限';
-      sub = '睡眠限制的意义到这就够了，别再往后退上床时间。';
-    }
-  }
-  return { delta, next, text, sub, stat, locked: false, capped, basis: gate.basis, days: gate.days };
-}
+const titration = () => C.titration(entries, settings, todayISO(), floorMin());
 
 const bedtimeForTonight = () => normMin(wakeMin() - settings.windowMin);
-
 
 /* ---------------- 睡眠卫生 ---------------- */
 const TIPS = [
@@ -546,8 +387,12 @@ function renderCalendar() {
         <div class="t-label-sm faint">睡眠效率</div>
       </div>
     </div>
-    <button class="btn text sm" style="margin-top:8px;padding-left:0" onclick="window.__guimian.openEntry('${lastE.date}')">查看这一晚 →</button>
+    <button class="btn text sm" style="margin-top:8px;padding-left:0" data-open-date="${lastE.date}">查看这一晚 →</button>
   </div>`;
+  // CSP 是 script-src 'self'，内联 onclick 会被拦；用属性 + 监听
+  host.querySelector('[data-open-date]')?.addEventListener('click', (ev) => {
+    openEntry(ev.currentTarget.dataset.openDate);
+  });
 }
 
 const LIST_BATCH = 60;
@@ -1028,7 +873,6 @@ async function renderDataInfo() {
     <span class="faint">升级快照：${snapTxt} · 最近导出：${lastBackupText()}</span>`;
 }
 
-let lastBackupAt = null;
 function lastBackupText() {
   if (!lastBackupAt) return '还没有导出过';
   const d = new Date(lastBackupAt);
@@ -1124,28 +968,7 @@ function reviewPayload() {
 
 /** 代码侧护栏：LLM 只能在这条线上跳 */
 function guardAI(raw, rule) {
-  const notes = [];
-  let delta = [-15, 0, 15].includes(Number(raw?.deltaMin)) ? Number(raw.deltaMin) : 0;
-  let forced = false;
-
-  // action 与 delta 对齐（模型有时 action=hold 但 delta=15）
-  const want = raw?.action === 'widen' ? 15 : raw?.action === 'tighten' ? -15 : 0;
-  if (want !== delta) { delta = want; forced = true; notes.push('action 与 deltaMin 不一致，按 action 取'); }
-
-  const lock = lockState();
-  if (lock.locked && delta !== 0) { delta = 0; forced = true; notes.push('锁定期内强制保持'); }
-  const gate = sampleGate();
-  if (!gate.ok && delta !== 0) { delta = 0; forced = true; notes.push('样本不足强制保持'); }
-
-  const wantNext = settings.windowMin + delta;
-  const next = clamp(wantNext, LIMITS.MIN_WINDOW, LIMITS.MAX_WINDOW);
-  if (next !== wantNext) { forced = true; notes.push('已按 5–10 小时钳制'); }
-
-  const disagree = rule.delta !== 0 && delta !== 0 && Math.sign(delta) !== Math.sign(rule.delta);
-  if (disagree) notes.push('与规则建议方向相反，需二次确认');
-
-  const effDelta = next - settings.windowMin;
-  return { delta: effDelta, next, disagree, forced, notes };
+  return C.guardAI(raw, rule, settings, todayISO(), floorMin(), entries);
 }
 
 async function runAIReview() {
@@ -1416,6 +1239,7 @@ async function newSession() {
   const s = newSessionObj();
   chatSessions.push(s);
   currentSessionId = s.id;
+  await saveSettings({ chatSessionId: s.id });
   await persistChat();
   renderChat();
   scrollChatToBottom();
@@ -1424,6 +1248,7 @@ async function newSession() {
 async function switchSession(id) {
   if (!chatSessions.some((s) => s.id === id)) return;
   currentSessionId = id;
+  await saveSettings({ chatSessionId: id });   // 重启后停在这个会话
   await persistChat();
   renderChat();
   closeSheet('#historySheet');
@@ -1652,27 +1477,7 @@ async function sendChat(text) {
 }
 
 /* ---------------- 导入 / 导出 ---------------- */
-function sanitizeEntry(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const date = parseDateISO(String(raw.date || ''));
-  if (!date) return null;
-  const lightsOut = String(raw.lightsOut || '');
-  const wake = String(raw.wake || '');
-  if (parseHM(lightsOut) === null || parseHM(wake) === null) return null;
-
-  const out = {
-    date, lightsOut, wake,
-    sol: clampNum(raw.sol, 0, 600),
-    waso: clampNum(raw.waso, 0, 600),
-    awake: clampNum(raw.awake, 0, 20),
-    nap: clampNum(raw.nap, 0, 300),
-    mood: clampNum(raw.mood, 1, 10, 7),
-    sub: clampNum(raw.sub, 0, 2),
-    note: String(raw.note ?? '').slice(0, LIMITS.NOTE_MAX),
-    updatedAt: Date.now(),
-  };
-  return analyze(out).valid ? out : null;
-}
+const sanitizeEntry = (raw) => C.sanitizeEntry(raw);
 
 async function exportData() {
   const payload = {
@@ -1684,6 +1489,11 @@ async function exportData() {
     chatSessions,
     chat: currentMessages(),      // 兼容旧版：当前会话消息
     titrationLog,
+    isi: isiList,
+    ess: essList,
+    screening,
+    thoughts,
+    hygiene,
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1692,6 +1502,7 @@ async function exportData() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   lastBackupAt = Date.now();
+  await db.kv.put({ k: 'lastBackupAt', v: lastBackupAt });
   renderDataInfo();
   toast('已导出');
 }
@@ -1760,6 +1571,47 @@ async function importData(file) {
     await persistChat();
   }
 
+  // v3 数据：逐条校验，非法的丢弃并计数
+  let dropped = 0;
+  const sanScale = (arr, len, max) => (Array.isArray(arr) ? arr : []).filter((x) => {
+    const items = x?.items;
+    const okItems = Array.isArray(items) && items.length === len
+      && items.every((v) => Number.isInteger(v) && v >= 0 && v <= max);
+    const okDate = parseDateISO(String(x?.date || ''));
+    const okTotal = Number.isInteger(Number(x?.total));
+    if (okItems && okDate && okTotal) return true;
+    dropped++; return false;
+  }).map((x) => ({ date: x.date, items: x.items.map(Number), total: Number(x.total) }))
+    .sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-100);
+
+  if (Array.isArray(d.isi)) { isiList = sanScale(d.isi, 7, 4); await db.kv.put({ k: 'isi', v: isiList }); }
+  if (Array.isArray(d.ess)) { essList = sanScale(d.ess, 8, 3); await db.kv.put({ k: 'ess', v: essList }); }
+  if (d.screening && ['pass', 'caution', 'high'].includes(d.screening.level)) {
+    screening = d.screening;
+    await db.kv.put({ k: 'screening', v: screening });
+  }
+  if (Array.isArray(d.thoughts)) {
+    thoughts = d.thoughts
+      .filter((x) => x && typeof x === 'object' && typeof x.thought === 'string')
+      .map((x) => ({
+        id: String(x.id || 't' + Math.random().toString(36).slice(2)),
+        date: parseDateISO(String(x.date || '')) || todayISO(),
+        at: Number(x.at) || Date.now(),
+        situation: String(x.situation || '').slice(0, 300),
+        thought: String(x.thought).slice(0, 300),
+        evidence: String(x.evidence || '').slice(0, 600),
+        balanced: String(x.balanced || '').slice(0, 300),
+        before: clampNum(x.before, 0, 10, 7),
+        after: clampNum(x.after, 0, 10, 4),
+      }))
+      .slice(-200);
+    await db.kv.put({ k: 'thoughts', v: thoughts });
+  }
+  if (d.hygiene && typeof d.hygiene === 'object') {
+    hygiene = d.hygiene;
+    await db.kv.put({ k: 'hygiene', v: hygiene });
+  }
+
   if (Array.isArray(d.titrationLog)) {
     titrationLog = d.titrationLog
       .filter((x) => x && typeof x === 'object' && x.date)
@@ -1772,7 +1624,7 @@ async function importData(file) {
   applyTheme();
   renderAll();
   renderChat();
-  toast(`导入成功 ${clean.length} 条${skipped ? `，跳过 ${skipped} 条` : ''}`, 3200);
+  toast(`导入成功 ${clean.length} 条${skipped ? `，跳过 ${skipped} 条` : ''}${dropped ? `，量表弃用 ${dropped} 条` : ''}`, 3600);
 }
 
 async function wipeAll() {
@@ -1799,6 +1651,16 @@ function renderAll() {
   renderTonight();
   if (diaryMode === 'cal') renderCalendar(); else renderDiaryList();
   renderTrend();
+  renderV3();
+}
+
+function renderV3() {
+  renderScreenState();
+  renderIsiCard();
+  renderIsiTrend();
+  renderAdherence();
+  renderCorrelations();
+  renderModules();
 }
 
 function switchView(name) {
@@ -1875,6 +1737,736 @@ async function migrateGuard() {
   if (after < before) {
     toast(`记录比升级时少了 ${before - after} 条，建议先导出备份再排查`, 6000);
   }
+}
+
+
+/* ================= v3：量表 / 筛查 / 模块 / 依从性 / 提醒 ================= */
+
+/* ---------------- 通用 ---------------- */
+const todayKey = () => todayISO();
+const weekKeyOf = (d = new Date()) => {
+  const x = new Date(d.getTime());
+  x.setHours(0, 0, 0, 0);
+  x.setDate(x.getDate() - ((x.getDay() + 6) % 7));   // 周一为周首
+  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+};
+
+async function loadV3() {
+  const [isiRow, essRow, scrRow, thoughtRow, hygRow, backupRow] = await Promise.all([
+    db.kv.get('isi'), db.kv.get('ess'), db.kv.get('screening'),
+    db.kv.get('thoughts'), db.kv.get('hygiene'), db.kv.get('lastBackupAt'),
+  ]);
+  isiList = Array.isArray(isiRow?.v) ? isiRow.v : [];
+  essList = Array.isArray(essRow?.v) ? essRow.v : [];
+  screening = scrRow?.v || null;
+  thoughts = Array.isArray(thoughtRow?.v) ? thoughtRow.v : [];
+  hygiene = hygRow?.v && hygRow.v.weekKey === weekKeyOf() ? hygRow.v : null;
+  lastBackupAt = Number(backupRow?.v) || null;
+  reminders = settings.reminders || null;
+}
+
+/* ---------------- ISI ---------------- */
+const ISI_DUE_DAYS = 14;
+const isiLatest = () => isiList.length ? isiList[isiList.length - 1] : null;
+const isiBaseline = () => (isiList.length ? isiList[0] : null);
+
+function isiDue() {
+  const last = isiLatest();
+  if (!last) return true;
+  return C.dayDiff(last.date, todayISO()) >= ISI_DUE_DAYS - (Number(settings.isiSnoozeDays) || 0);
+}
+
+function renderIsiCard() {
+  const card = $('#isiCard');
+  if (!card) return;
+  const due = isiDue();
+  const snoozed = Number(settings.isiSnoozeCount) || 0;
+  card.hidden = !due || snoozed >= 2;
+  const last = isiLatest();
+  $('#isiCardSub').textContent = last
+    ? `上次 ${last.date}，总分 ${last.total}；每两周评估一次`
+    : '第一次评估会作为基线，之后每两周对比一次';
+  $('#btnSnoozeIsi').hidden = snoozed >= 2;
+}
+
+function buildIsiSheet() {
+  const host = $('#isiQuestions');
+  host.innerHTML = '';
+  isiDraft = new Array(7).fill(null);
+  C.ISI_ITEMS.forEach((label, qi) => {
+    const box = document.createElement('div');
+    box.className = 'isi-q';
+    const q = document.createElement('p');
+    q.className = 't-body-md';
+    q.textContent = `${qi + 1}. ${label}`;
+    const seg = document.createElement('div');
+    seg.className = 'seg wide isi-opts';
+    C.ISI_OPTIONS[qi].forEach((opt, vi) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = opt;
+      b.dataset.v = String(vi);
+      b.addEventListener('click', () => {
+        isiDraft[qi] = vi;
+        [...seg.children].forEach((x) => x.classList.toggle('on', x === b));
+        updateIsiProgress();
+      });
+      seg.appendChild(b);
+    });
+    box.append(q, seg);
+    host.appendChild(box);
+  });
+  updateIsiProgress();
+}
+
+function updateIsiProgress() {
+  const done = isiDraft ? isiDraft.filter((v) => v !== null).length : 0;
+  $('#isiProgress').style.width = `${(done / 7) * 100}%`;
+  $('#btnSubmitIsi').disabled = done < 7;
+}
+
+async function submitIsi() {
+  const total = C.isiTotal(isiDraft);
+  if (total === null) { toast('还有题没选'); return; }
+  const date = todayISO();
+  isiList = [...isiList.filter((x) => x.date !== date), { date, items: [...isiDraft], total }]
+    .sort((a, b) => (a.date < b.date ? -1 : 1))
+    .slice(-100);
+  await db.kv.put({ k: 'isi', v: isiList });
+  await saveSettings({ isiSnoozeDays: 0, isiSnoozeCount: 0 });
+
+  const base = isiBaseline();
+  const interp = C.isiInterpret(total, base && base.date !== date ? base.total : null);
+  const sev = C.isiSeverity(total);
+  closeSheet('#isiSheet');
+
+  const parts = [`总分 ${total} / 28 · ${sev.label}`];
+  if (interp.delta !== null) parts.push(`${interp.delta > 0 ? '+' : ''}${interp.delta} 分：${interp.text}`);
+  if (total >= 22) parts.push('分数偏高，建议尽快找睡眠专科或精神科评估。');
+  toast(parts.join(' · '), 5200);
+
+  renderAll();
+}
+
+function drawISI() {
+  const svg = $('#chartISI');
+  if (!svg) return;
+  svg.innerHTML = '';
+  const W = 320, H = 168, PL = 8, PR = 30, PT = 14, PB = 26;
+  const iw = W - PL - PR, ih = H - PT - PB;
+  if (!isiList.length) return;
+
+  const bands = [
+    [0, 7, 'var(--md-primary)'], [8, 14, 'var(--md-tertiary)'],
+    [15, 21, 'var(--md-error)'], [22, 28, 'var(--md-error-container)'],
+  ];
+  const yOf = (v) => PT + ih - (clamp(v, 0, 28) / 28) * ih;
+
+  bands.forEach(([lo, hi, color], i) => {
+    svg.appendChild(svgEl('rect', {
+      x: PL, y: yOf(hi), width: iw, height: yOf(lo) - yOf(hi),
+      fill: color, opacity: i === 3 ? 0.18 : 0.12, rx: 2,
+    }));
+  });
+  [0, 8, 15, 22, 28].forEach((v) => {
+    const y = yOf(v);
+    svg.appendChild(svgEl('line', { x1: PL, x2: W - PR, y1: y, y2: y, class: 'grid-l' }));
+    const t = svgEl('text', { x: W - PR + 4, y: y + 3 });
+    t.textContent = String(v);
+    svg.appendChild(t);
+  });
+
+  const data = isiList.slice(-12);
+  const xOf = (i) => PL + (data.length === 1 ? iw / 2 : (i / (data.length - 1)) * iw);
+  const pts = data.map((d, i) => [xOf(i), yOf(d.total)]);
+  if (pts.length > 1) svg.appendChild(svgEl('path', { d: smoothPath(pts), class: 'ln' }));
+  pts.forEach(([x, y]) => svg.appendChild(svgEl('circle', { cx: x, cy: y, r: 2.8, class: 'dot' })));
+
+  const labelAt = (i, anchor) => {
+    const el = svgEl('text', { x: xOf(i), y: H - 8, 'text-anchor': anchor });
+    el.textContent = shortDate(data[i].date);
+    svg.appendChild(el);
+  };
+  labelAt(0, 'start');
+  if (data.length > 1) labelAt(data.length - 1, 'end');
+}
+
+function renderIsiTrend() {
+  const card = $('#isiTrendCard');
+  if (!card) return;
+  const last = isiLatest();
+  card.hidden = !last;
+  if (!last) return;
+  const base = isiBaseline();
+  const sev = C.isiSeverity(last.total);
+  $('#isiLast').textContent = String(last.total);
+  $('#isiLast').style.color = last.total <= 7 ? 'var(--md-primary)'
+    : last.total <= 14 ? 'var(--md-tertiary)' : 'var(--md-error)';
+  $('#isiLastDate').textContent = last.date.slice(5);
+  const delta = base && base.date !== last.date ? last.total - base.total : null;
+  $('#isiTrendSub').textContent = `${sev.label}${delta === null ? '' : ` · 较基线 ${delta > 0 ? '+' : ''}${delta} 分`}`;
+  drawISI();
+}
+
+/* ---------------- 红旗筛查 ---------------- */
+const SCREEN_KEY = 'screening';
+const needScreen = () => !screening;
+
+function buildScreenSheet() {
+  screenSubmitted = false;
+  const host = $('#screenQuestions');
+  host.innerHTML = '';
+  screeningDraft = {};
+  C.SCREENING_QUESTIONS.forEach((q, i) => {
+    const key = 'q' + (i + 1);
+    const row = document.createElement('div');
+    row.className = 'screen-q';
+    const txt = document.createElement('p');
+    txt.className = 't-body-md';
+    txt.textContent = `${i + 1}. ${q}`;
+    const seg = document.createElement('div');
+    seg.className = 'seg wide';
+    ['否', '是'].forEach((label, vi) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        screeningDraft[key] = vi === 1;
+        [...seg.children].forEach((x) => x.classList.toggle('on', x === b));
+      });
+      seg.appendChild(b);
+    });
+    row.append(txt, seg);
+    host.appendChild(row);
+  });
+  $('#screenResult').hidden = true;
+  $('#btnSubmitScreen').textContent = '提交';
+}
+
+let screeningDraft = {};
+let screenSubmitted = false;
+
+async function submitScreen() {
+  const answers = {};
+  for (let i = 1; i <= 9; i++) answers['q' + i] = screeningDraft['q' + i] === true;
+  const res = C.screeningLevel(answers);
+  screening = { at: Date.now(), version: 1, answers, level: res.level, floorMin: res.floorMin };
+  await db.kv.put({ k: SCREEN_KEY, v: screening });
+
+  const box = $('#screenResult');
+  box.hidden = false;
+  box.innerHTML = '';
+
+  if (res.crisis) {
+    box.innerHTML = `<div class="inline-note err" style="margin-bottom:12px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg>
+      <div><b>请先照顾自己。</b><br>你提到近两周有明显的情绪低落或伤害自己的念头。这不是你的错，也不该一个人扛。
+      可以联系学校心理中心、医院精神科，或拨打<b>全国心理援助热线 12356</b>。</div></div>`;
+  }
+
+  if (res.level === 'high') {
+    box.insertAdjacentHTML('beforeend', `<div class="inline-note warn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg>
+      <div>你的回答里有需要先由医生评估的情况。应用仍可使用，但睡眠窗口下限已抬到 <b>${fmtDur(res.floorMin)}</b>，
+      建议先到睡眠专科或呼吸科做一次评估（尤其是打鼾伴憋醒、白天不可抗拒嗜睡）。</div></div>`);
+  } else if (res.level === 'caution') {
+    box.insertAdjacentHTML('beforeend', `<div class="inline-note">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-info"/></svg>
+      <div>有几项需要留意：${res.reasons.join('；')}。睡眠窗口下限调整为 <b>${fmtDur(res.floorMin)}</b>，具体建议见下方。</div></div>`);
+  } else {
+    box.insertAdjacentHTML('beforeend', '<p class="t-body-md dim">没有发现需要先就医的情况，可以正常使用睡眠限制。</p>');
+  }
+
+  $('#btnSubmitScreen').textContent = '完成';
+  screenSubmitted = true;
+  renderAll();          // 立刻更新横幅与窗口下限
+  toast('筛查结果已保存');
+}
+
+function renderScreenState() {
+  const banner = $('#screenBanner');
+  const state = $('#screenState');
+  if (banner) {
+    banner.hidden = !(screening && screening.level === 'high');
+    if (screening && screening.level === 'high') {
+      $('#screenBannerText').innerHTML = `筛查提示：你的情况需要先由医生评估（窗口下限已抬到 ${fmtDur(screening.floorMin)}）。
+        <b>点这里看结果与建议 →</b>`;
+    }
+  }
+  if (state) {
+    if (!screening) {
+      state.className = 'inline-note warn';
+      state.textContent = '还没做红旗筛查。它会决定你的窗口下限，建议现在做一次。';
+    } else {
+      const label = screening.level === 'pass' ? '通过' : screening.level === 'caution' ? '需谨慎' : '高风险';
+      const d = new Date(screening.at);
+      state.className = 'inline-note';
+      state.textContent = `上次筛查：${d.getMonth() + 1}/${d.getDate()} · ${label} · 窗口下限 ${fmtDur(screening.floorMin)}`;
+    }
+  }
+}
+
+/* ---------------- ESS ---------------- */
+function buildEssSheet() {
+  const host = $('#essQuestions');
+  host.innerHTML = '';
+  essDraft = new Array(8).fill(null);
+  C.ESS_SCENES.forEach((scene, i) => {
+    const box = document.createElement('div');
+    box.className = 'isi-q';
+    const p = document.createElement('p');
+    p.className = 't-body-md';
+    p.textContent = `${i + 1}. ${scene}`;
+    const seg = document.createElement('div');
+    seg.className = 'seg wide';
+    C.ESS_OPTIONS.forEach((opt, v) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = opt;
+      b.addEventListener('click', () => {
+        essDraft[i] = v;
+        [...seg.children].forEach((x) => x.classList.toggle('on', x === b));
+      });
+      seg.appendChild(b);
+    });
+    box.append(p, seg);
+    host.appendChild(box);
+  });
+}
+
+let essDraft = [];
+
+async function submitEss() {
+  const total = C.essTotal(essDraft);
+  if (total === null) { toast('8 个场景都要选'); return; }
+  essList = [...essList.filter((x) => x.date !== todayISO()), { date: todayISO(), items: [...essDraft], total }]
+    .sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-100);
+  await db.kv.put({ k: 'ess', v: essList });
+  closeSheet('#essSheet');
+  const lv = C.essLevel(total);
+  toast(`ESS 总分 ${total}/24 · ${lv.label}${total > 10 ? '，开车前务必留意困意' : ''}`, 4200);
+  renderAll();
+}
+
+/* ---------------- 刺激控制 ---------------- */
+const CONTROL_ITEMS = [
+  ['床只用来睡觉（不刷手机、不办公）', 'bedSleepOnly'],
+  ['躺下约 20 分钟还清醒，就起身到暗光处', 'gotUp'],
+  ['每天固定时间起床', 'fixedWake'],
+  ['白天不补觉，或不超过 20 分钟且 15 点前', 'noNap'],
+  ['睡前没有在床上刷手机', 'noScreenInBed'],
+];
+
+function renderControlSheet() {
+  const host = $('#controlList');
+  host.innerHTML = '';
+  const today = entries.find((e) => e.date === todayISO());
+  CONTROL_ITEMS.forEach(([label, key], i) => {
+    const row = document.createElement('div');
+    row.className = 'switch-row';
+    const txt = document.createElement('div');
+    txt.className = 'label';
+    txt.textContent = label;
+    const sw = document.createElement('button');
+    sw.className = 'switch';
+    sw.setAttribute('role', 'switch');
+    sw.dataset.key = key;
+    sw.setAttribute('aria-checked', 'false');
+    sw.addEventListener('click', () => {
+      const on = sw.getAttribute('aria-checked') === 'true';
+      sw.setAttribute('aria-checked', on ? 'false' : 'true');
+      saveControl(key, !on);
+    });
+    row.append(txt, sw);
+    host.appendChild(row);
+  });
+  const rate = C.stimulusControlRate(entries, 14, todayISO());
+  $('#controlRate').textContent = rate === null
+    ? '记录 5 晚以上就能看到执行率。'
+    : `近 14 天刺激控制执行率 ${Math.round(rate * 100)}%（按日记里「清醒超 20 分钟时起身」统计）。`;
+  void today;
+}
+
+async function saveControl(key, on) {
+  // 清单本身只改今天这条日记的勾选状态；没有记录就先提示补记
+  const iso = todayISO(-1);
+  const e = entries.find((x) => x.date === iso) || entries.find((x) => x.date === todayISO());
+  if (!e) { toast('先在日记里补一晚，勾选才有地方存'); return; }
+  const patch = { ...e, [key]: on, updatedAt: Date.now() };
+  await db.entries.put(patch);
+  await loadEntries();
+  renderAll();
+}
+
+/* ---------------- 想法记录 ---------------- */
+function renderThoughts() {
+  const list = $('#thoughtList');
+  const count = $('#thoughtCount');
+  if (count) count.textContent = thoughts.length ? `${thoughts.length} 条` : '还没有';
+  if (!list) return;
+  list.innerHTML = '';
+  if (!thoughts.length) {
+    list.innerHTML = '<p class="t-body-md faint">还没有记录。写下第一个念头试试。</p>';
+    return;
+  }
+  [...thoughts].reverse().slice(0, 20).forEach((th) => {
+    const row = document.createElement('div');
+    row.className = 'item';
+    const mid = document.createElement('div');
+    mid.className = 'mid';
+    const b = document.createElement('b');
+    b.textContent = th.thought || '（未填想法）';
+    const s = document.createElement('small');
+    s.textContent = `${th.date} · 情绪 ${th.before ?? '?'} → ${th.after ?? '?'}`;
+    mid.append(b, s);
+    const del = document.createElement('button');
+    del.className = 'icon-btn';
+    del.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-trash"/></svg>';
+    del.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      if (!confirm('删除这条想法记录？')) return;
+      thoughts = thoughts.filter((x) => x.id !== th.id);
+      await db.kv.put({ k: 'thoughts', v: thoughts });
+      renderThoughts();
+    });
+    row.append(mid, del);
+    list.appendChild(row);
+  });
+}
+
+async function saveThought() {
+  const situation = $('#thSituation').value.trim();
+  const thought = $('#thThought').value.trim();
+  if (!thought) { toast('至少写下那个念头'); return; }
+  const rec = {
+    id: 't' + Date.now().toString(36),
+    date: todayISO(),
+    at: Date.now(),
+    situation,
+    thought,
+    evidence: $('#thEvidence').value.trim().slice(0, 600),
+    balanced: $('#thBalanced').value.trim().slice(0, 300),
+    before: clampNum($('#thBefore').value, 0, 10, 7),
+    after: clampNum($('#thAfter').value, 0, 10, 4),
+  };
+  thoughts = [...thoughts, rec].slice(-200);
+  await db.kv.put({ k: 'thoughts', v: thoughts });
+  $('#thSituation').value = '';
+  $('#thThought').value = '';
+  $('#thEvidence').value = '';
+  $('#thBalanced').value = '';
+  renderThoughts();
+  toast('已保存');
+}
+
+/* ---------------- 放松：呼吸 ---------------- */
+let breathState = { timer: null, phase: 'idle', remain: 0, total: 5 };
+
+function breathTick() {
+  const circle = $('#breathCircle');
+  const txt = $('#breathText');
+  const seq = [['吸气', 4, 1.12], ['屏息', 4, 1.12], ['呼气', 6, 0.86]];
+  let step = Number(circle.dataset.step || 0);
+  const [label, secs, scale] = seq[step % 3];
+  txt.textContent = label;
+  circle.style.transition = `transform ${secs}s ease-in-out`;
+  circle.style.transform = `scale(${scale})`;
+  breathState.remain -= secs;
+  circle.dataset.step = String(step + 1);
+  if (breathState.remain <= 0) {
+    stopBreath(true);
+  }
+}
+
+function startBreath() {
+  const circle = $('#breathCircle');
+  circle.dataset.step = '0';
+  circle.style.transform = 'scale(0.86)';
+  breathState.remain = breathState.total * 60;
+  $('#btnBreathToggle').textContent = '停止';
+  breathState.timer = setInterval(breathTick, 4000);
+  breathTick();
+}
+
+function stopBreath(done = false) {
+  clearInterval(breathState.timer);
+  breathState.timer = null;
+  const circle = $('#breathCircle');
+  if (circle) { circle.style.transition = 'transform .4s ease'; circle.style.transform = 'scale(0.86)'; }
+  const txt = $('#breathText');
+  if (txt) txt.textContent = done ? '完成' : '准备';
+  const btn = $('#btnBreathToggle');
+  if (btn) btn.textContent = '开始';
+  if (done && navigator.vibrate) navigator.vibrate([120, 80, 120]);
+}
+
+/* ---------------- 放松：渐进式肌肉 ---------------- */
+const PMR_STEPS = [
+  '握紧拳头 5 秒，然后松开 10 秒，感受差异。',
+  '绷紧前臂和上臂，再松开。',
+  '耸肩到耳朵，保持，然后放下。',
+  '皱紧额头和眼周，再放松。',
+  '咬紧牙关，然后松开下颌。',
+  '吸气挺胸，屏住 5 秒，再缓慢呼气。',
+  '绷紧腹部，然后松开。',
+  '脚尖上勾、绷紧小腿和大腿，再完全放松。',
+];
+let pmrIndex = 0;
+
+function renderPmr() {
+  $('#pmrStep').textContent = `${pmrIndex + 1}/${PMR_STEPS.length} · ${PMR_STEPS[pmrIndex]}`;
+  $('#btnPmrPrev').disabled = pmrIndex === 0;
+  $('#btnPmrNext').textContent = pmrIndex === PMR_STEPS.length - 1 ? '完成' : '下一步';
+}
+
+/* ---------------- 睡眠卫生周自查 ---------------- */
+const HYGIENE_ITEMS = [
+  ['下午两点后没有咖啡因', 'caffeine'],
+  ['睡前 3 小时没有饮酒', 'alcohol'],
+  ['白天有活动/运动（睡前 3 小时外）', 'exercise'],
+  ['睡前 1 小时没刷手机', 'screen'],
+  ['卧室温度 18–20℃', 'temp'],
+  ['卧室足够暗', 'light'],
+  ['卧室安静或用了耳塞', 'noise'],
+];
+
+function renderHygiene() {
+  const host = $('#hygieneList');
+  if (!host) return;
+  host.innerHTML = '';
+  const items = (hygiene && hygiene.weekKey === weekKeyOf()) ? hygiene.items : {};
+  HYGIENE_ITEMS.forEach(([label, key]) => {
+    const row = document.createElement('div');
+    row.className = 'switch-row';
+    const txt = document.createElement('div');
+    txt.className = 'label';
+    txt.textContent = label;
+    const sw = document.createElement('button');
+    sw.className = 'switch';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', items[key] ? 'true' : 'false');
+    sw.addEventListener('click', async () => {
+      const on = sw.getAttribute('aria-checked') === 'true';
+      sw.setAttribute('aria-checked', on ? 'false' : 'true');
+      const cur = (hygiene && hygiene.weekKey === weekKeyOf()) ? hygiene : { weekKey: weekKeyOf(), items: {} };
+      cur.items[key] = !on;
+      hygiene = cur;
+      await db.kv.put({ k: 'hygiene', v: hygiene });
+      const doneN = Object.values(hygiene.items).filter(Boolean).length;
+      $('#hygieneFoot').textContent = `本周做到 ${doneN}/${HYGIENE_ITEMS.length} 项。做不到的不用自责，挑一条下周试。`;
+      $('#hygieneState').textContent = `本周 ${doneN}/${HYGIENE_ITEMS.length}`;
+    });
+    row.append(txt, sw);
+    host.appendChild(row);
+  });
+  const doneN = Object.values(items).filter(Boolean).length;
+  $('#hygieneFoot').textContent = `本周做到 ${doneN}/${HYGIENE_ITEMS.length} 项。做不到的不用自责，挑一条下周试。`;
+  const state = $('#hygieneState');
+  if (state) state.textContent = `本周 ${doneN}/${HYGIENE_ITEMS.length}`;
+}
+
+/* ---------------- 依从性 + 关联观察 ---------------- */
+function renderAdherence() {
+  const a = C.adherence(entries, settings, todayISO(), 14);
+  const sub = $('#adhSub');
+  const onTime = $('#adhOnTime');
+  const delta = $('#adhDelta');
+  const wake = $('#adhWake');
+  const text = $('#adhText');
+  if (!a) {
+    if (onTime) onTime.textContent = '--';
+    if (delta) delta.textContent = '--';
+    if (wake) wake.textContent = '--';
+    if (text) text.textContent = '记录 5 晚以上就能看依从性。';
+    return;
+  }
+  onTime.textContent = Math.round(a.onTimeRate * 100) + '%';
+  delta.textContent = (a.avgDelta > 0 ? '+' : '') + Math.round(a.avgDelta) + ' 分';
+  wake.textContent = Math.round(a.wakeOnTimeRate * 100) + '%';
+  const parts = [`准时 ${a.onTime} 晚 · 提前 ${a.early} 晚 · 推迟 ${a.late} 晚`];
+  if (a.onTimeRate < 0.5) parts.push('执行率偏低：先把上床时间稳住，再谈调窗口');
+  if (sub) sub.textContent = `近 ${a.n} 晚 · 连续记录 ${a.streak} 天`;
+  text.textContent = parts.join('；');
+}
+
+function renderCorrelations() {
+  const host = $('#corrList');
+  if (!host) return;
+  const groups = C.correlations(entries, 90, todayISO());
+  host.innerHTML = '';
+  groups.forEach((g) => {
+    const el = document.createElement('p');
+    el.className = 't-body-md dim';
+    el.style.margin = '8px 0';
+    if (g.ok) {
+      const fmt = (v) => g.key === 'nap' ? `${Math.round(v)}%` : `${Math.round(v)} 分钟`;
+      el.textContent = `有${g.label}的日子，平均${g.metricLabel}是 ${fmt(g.yes)}；没有的是 ${fmt(g.no)}。`;
+    } else {
+      el.textContent = `${g.label}：再记 ${g.shortfall} 天就能比较了。`;
+    }
+    host.appendChild(el);
+  });
+}
+
+/* ---------------- 练习模块入口 ---------------- */
+function renderModules() {
+  const rate = C.stimulusControlRate(entries, 14, todayISO());
+  const r = $('#ctlRate');
+  if (r) r.textContent = rate === null ? '今晚清单' : `执行率 ${Math.round(rate * 100)}%`;
+  renderThoughts();
+  renderHygiene();
+}
+
+/* ---------------- 提醒（Capacitor LocalNotifications） ---------------- */
+const LN = () => window.Capacitor?.Plugins?.LocalNotifications;
+const REMINDER_IDS = { diary: 1001, bedtime: 1002, isi: 1003, weekly: 1004 };
+
+function renderReminders() {
+  const box = $('#reminderList');
+  if (!box) return;
+  if (!LN()) {
+    box.innerHTML = '<p class="t-body-md faint">提醒只在安卓 App 里可用（网页版没有系统通知权限）。</p>';
+    return;
+  }
+  const r = reminders || {};
+  const rows = [
+    ['diary', '晨间日记提醒', '起床后 30 分钟', r.diary !== false],
+    ['bedtime', '睡前提醒', '上床前 30 分钟', r.bedtime !== false],
+    ['isi', '双周评估提醒', '到期日上午 10 点', r.isi !== false],
+    ['weekly', '每周回顾', '周日 20 点', !!r.weekly],
+  ];
+  box.innerHTML = '';
+  rows.forEach(([key, label, desc, on]) => {
+    const row = document.createElement('div');
+    row.className = 'switch-row';
+    row.innerHTML = `<div><div class="label">${label}</div><div class="desc">${desc}</div></div>`;
+    const sw = document.createElement('button');
+    sw.className = 'switch';
+    sw.setAttribute('role', 'switch');
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+    sw.addEventListener('click', async () => {
+      const next = sw.getAttribute('aria-checked') !== 'true';
+      sw.setAttribute('aria-checked', next ? 'true' : 'false');
+      reminders = { ...(reminders || {}), [key]: next };
+      await saveSettings({ reminders });
+      await scheduleReminders();
+    });
+    row.appendChild(sw);
+    box.appendChild(row);
+  });
+}
+
+async function ensureNotifPermission() {
+  const ln = LN();
+  if (!ln) return false;
+  const st = await ln.checkPermissions();
+  if (st.display === 'granted') return true;
+  const req = await ln.requestPermissions();
+  return req.display === 'granted';
+}
+
+/** 排未来 7 天；先清本应用全部再重排，保证幂等 */
+async function scheduleReminders() {
+  const ln = LN();
+  if (!ln) return;
+  const r = reminders || {};
+  const permitted = await ensureNotifPermission();
+  if (!permitted) {
+    toast('系统没给通知权限，提醒没开成', 3000);
+    return;
+  }
+  try {
+    const pending = await ln.getPending();
+    if (pending.notifications?.length) {
+      await ln.cancel({ notifications: pending.notifications.map((n) => ({ id: n.id })) });
+    }
+  } catch { /* 忽略 */ }
+
+  const wake = parseHM(settings.wake) ?? 480;
+  const bed = normMin(wake - settings.windowMin);
+  const list = [];
+
+  for (let d = 0; d < 7; d++) {
+    const day = new Date();
+    day.setDate(day.getDate() + d);
+    const at = (mins) => {
+      const x = new Date(day.getTime());
+      x.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
+      return x;
+    };
+    if (r.diary !== false) {
+      const t = at(wake + 30);
+      if (t > new Date()) list.push({
+        id: REMINDER_IDS.diary + d, title: '昨晚睡得怎么样？',
+        body: '花 1 分钟记一下，今晚的建议才准。',
+        schedule: { at: t, allowWhileIdle: true }, extra: { route: 'record' },
+        channelId: 'diary',
+      });
+    }
+    if (r.bedtime !== false) {
+      const t = at(normMin(bed - 30));
+      if (t > new Date()) list.push({
+        id: REMINDER_IDS.bedtime + d, title: `今晚建议 ${toHM(bed)} 上床`,
+        body: '提前 30 分钟收尾：调暗灯光，把手机放下。',
+        schedule: { at: t, allowWhileIdle: true }, extra: { route: 'tonight' },
+        channelId: 'bedtime',
+      });
+    }
+  }
+  if (r.isi !== false && isiDue()) {
+    const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(10, 0, 0, 0);
+    list.push({ id: REMINDER_IDS.isi, title: '该做双周评估了', body: '7 道题，1 分钟。',
+      schedule: { at: t, allowWhileIdle: true }, extra: { route: 'isi' }, channelId: 'diary' });
+  }
+  if (r.weekly) {
+    const t = new Date();
+    t.setDate(t.getDate() + ((7 - t.getDay()) % 7 || 7)); t.setHours(20, 0, 0, 0);
+    list.push({ id: REMINDER_IDS.weekly, title: '这周的睡眠回顾', body: '看看趋势，决定下周是否调窗口。',
+      schedule: { at: t, allowWhileIdle: true }, extra: { route: 'trend' }, channelId: 'diary' });
+  }
+
+  if (!list.length) return;
+  try {
+    await ln.createChannel({ id: 'diary', name: '日记提醒', importance: 3 }).catch(() => {});
+    await ln.createChannel({ id: 'bedtime', name: '睡前提醒', importance: 3 }).catch(() => {});
+    await ln.schedule({ notifications: list.slice(0, 60) });
+  } catch (e) {
+    toast('提醒排程失败：' + (e.message || e), 3200);
+  }
+}
+
+/** 点击通知 → 路由 */
+function bindNotificationRouting() {
+  const ln = LN();
+  if (!ln?.addListener) return;
+  ln.addListener('localNotificationActionPerformed', (ev) => {
+    const route = ev?.notification?.extra?.route;
+    if (route === 'record') openEntry(todayISO(-1));
+    else if (route === 'isi') { buildIsiSheet(); openSheet('#isiSheet'); }
+    else if (route === 'trend') switchView('trend');
+    else switchView('tonight');
+  });
+}
+
+/* ---------------- v3 迁移快照 ---------------- */
+async function migrateGuardV3() {
+  const snap = await db.kv.get('backup-pre-v3');
+  if (snap) return;
+  const [entriesAll, kvAll] = await Promise.all([db.entries.toArray(), db.kv.toArray()]);
+  if (!entriesAll.length && !kvAll.length) return;
+  await db.kv.put({
+    k: 'backup-pre-v3',
+    v: { at: Date.now(), count: entriesAll.length, entries: entriesAll, kv: kvAll, verified: false },
+  });
+  const back = await db.kv.get('backup-pre-v3');
+  const after = await db.entries.count();
+  if (back?.v?.entries?.length !== after) {
+    toast('v3 升级快照写入异常，请先导出备份', 7000);
+    throw new Error('v3 快照校验失败');
+  }
+  back.v.verified = true;
+  back.v.verifiedAt = Date.now();
+  await db.kv.put(back);
 }
 
 /* ---------------- 事件 ---------------- */
@@ -1971,6 +2563,70 @@ function bind() {
   // 采纳确认
   $('#btnConfirmAdopt').addEventListener('click', confirmAdopt);
 
+  // v3：量表
+  $('#btnStartIsi').addEventListener('click', () => { buildIsiSheet(); openSheet('#isiSheet'); });
+  $('#btnSubmitIsi').addEventListener('click', submitIsi);
+  $('#btnSnoozeIsi').addEventListener('click', async () => {
+    const n = (Number(settings.isiSnoozeCount) || 0) + 1;
+    if (n > 2) { toast('最多延后两次，做一次吧'); return; }
+    await saveSettings({ isiSnoozeDays: (Number(settings.isiSnoozeDays) || 0) + 3, isiSnoozeCount: n });
+    renderIsiCard();
+    toast('三天后再提醒你');
+  });
+
+  // v3：筛查
+  $('#btnSubmitScreen').addEventListener('click', () => {
+    if (screenSubmitted) {
+      screenSubmitted = false;
+      closeSheet('#screenSheet');
+      renderAll();
+      return;
+    }
+    submitScreen();
+  });
+  $('#btnSkipScreen').addEventListener('click', () => {
+    screenSubmitted = false;
+    closeSheet('#screenSheet');
+    toast('已跳过。设置页有「未完成筛查」标记，随时可以补');
+    renderScreenState();
+  });
+  $('#btnRedoScreen').addEventListener('click', () => { buildScreenSheet(); openSheet('#screenSheet'); });
+
+  // v3：模块
+  $('#modControl').addEventListener('click', () => { renderControlSheet(); openSheet('#controlSheet'); });
+  $('#modThought').addEventListener('click', () => { renderThoughts(); openSheet('#thoughtSheet'); });
+  $('#modHygiene').addEventListener('click', () => { renderHygiene(); openSheet('#hygieneSheet'); });
+  $('#modRelax').addEventListener('click', () => {
+    stopBreath();
+    renderPmr();
+    openSheet('#relaxSheet');
+  });
+  $('#btnSaveThought').addEventListener('click', saveThought);
+  $('#segRelax').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    $$('#segRelax button').forEach((x) => x.classList.toggle('on', x === b));
+    const isBreath = b.dataset.mode === 'breath';
+    $('#breathPane').hidden = !isBreath;
+    $('#pmrPane').hidden = isBreath;
+    if (!isBreath) { stopBreath(); renderPmr(); }
+  });
+  $('#segBreathMin').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    $$('#segBreathMin button').forEach((x) => x.classList.toggle('on', x === b));
+    breathState.total = Number(b.dataset.min) || 5;
+  });
+  $('#btnBreathToggle').addEventListener('click', () => {
+    if (breathState.timer) stopBreath();
+    else startBreath();
+  });
+  $('#btnPmrNext').addEventListener('click', () => {
+    if (pmrIndex >= PMR_STEPS.length - 1) { closeSheet('#relaxSheet'); toast('做完了，躺下就好'); pmrIndex = 0; renderPmr(); return; }
+    pmrIndex++; renderPmr();
+  });
+  $('#btnPmrPrev').addEventListener('click', () => { if (pmrIndex > 0) { pmrIndex--; renderPmr(); } });
+
   // 分段控件的滑块初始化（隐藏容器里的要先等可见）
   setTimeout(() => refreshSegs(document), 80);
 
@@ -2064,6 +2720,7 @@ function bind() {
 (async function boot() {
   try {
     await migrateGuard();
+    await migrateGuardV3();
   } catch (err) {
     console.warn('迁移保护中止：', err.message);
   }
@@ -2073,13 +2730,28 @@ function bind() {
 
   const logRow = await db.kv.get('titrationLog');
   titrationLog = Array.isArray(logRow?.v) ? logRow.v : [];
-  await migrateChatSessions();
+  const backupRow = await db.kv.get('lastBackupAt');
+  lastBackupAt = Number(backupRow?.v) || null;
 
+  await migrateChatSessions();
+  // 恢复上次停留的会话；会话已被删则回退最近更新的
+  if (settings.chatSessionId && chatSessions.some((s) => s.id === settings.chatSessionId)) {
+    currentSessionId = settings.chatSessionId;
+  }
+
+  await loadV3();
   applyTheme();
   bind();
   renderAll();
   renderChat();
   moveDockInd('tonight');
+  bindNotificationRouting();
+  if (LN() && (reminders)) scheduleReminders().catch(() => {});
+
+  // 首次进入 v3（或新装）触发一次红旗筛查；跳过会在设置页留标记
+  if (needScreen()) {
+    setTimeout(() => { buildScreenSheet(); openSheet('#screenSheet'); }, 700);
+  }
 
   if (!settings.key) {
     const hint = $('#chatHint');

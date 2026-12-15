@@ -9,7 +9,7 @@
 <title>归眠 · CBT-I 睡眠教练</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=201">
+<link rel="stylesheet" href="style.css?v=300">
 </head>
 <body>
 
@@ -88,6 +88,48 @@
           <span><i class="k-win"></i>窗口空余</span>
         </div>
         <p class="t-label-sm faint" id="barLabel" style="margin-top:10px">最后一晚的窗口占用</p>
+      </div>
+
+
+      <!-- 红旗筛查常驻警示（high 时显示） -->
+      <div class="inline-note warn" id="screenBanner" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><use href="#i-alert"/></svg>
+        <div id="screenBannerText">—</div>
+      </div>
+
+      <!-- ISI 到期卡 -->
+      <div class="card" id="isiCard" hidden>
+        <div class="card-head">
+          <div>
+            <h3>双周睡眠评估</h3>
+            <p class="sub" id="isiCardSub">7 道题，大约 1 分钟</p>
+          </div>
+          <span class="badge warn">到期</span>
+        </div>
+        <button class="btn tonal block" id="btnStartIsi" style="margin-top:16px">开始评估</button>
+        <button class="btn text sm block" id="btnSnoozeIsi" style="margin-top:4px">过三天再说</button>
+      </div>
+
+      <!-- 练习模块 -->
+      <div class="section-title"><h2>练习</h2></div>
+      <div class="module-grid">
+        <button class="module-card" id="modControl">
+          <span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-moon"/></svg></span>
+          <b>刺激控制</b><small id="ctlRate">今晚清单</small>
+        </button>
+        <button class="module-card" id="modThought">
+          <span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg></span>
+          <b>想法记录</b><small id="thoughtCount">—</small>
+        </button>
+        <button class="module-card" id="modRelax">
+          <span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg></span>
+          <b>放松训练</b><small>呼吸 / 肌肉</small>
+        </button>
+        <button class="module-card" id="modHygiene">
+          <span class="mi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><use href="#i-calendar"/></svg></span>
+          <b>睡眠卫生</b><small id="hygieneState">本周自查</small>
+        </button>
       </div>
 
       <div class="stat-grid">
@@ -258,6 +300,51 @@
           <button class="btn filled" id="btnAdoptTrend" style="flex:1" hidden>采纳建议</button>
         </div>
         <p class="t-label-sm faint" id="titrLock" style="margin-top:10px" hidden></p>
+      </div>
+
+
+      <!-- ISI 趋势 -->
+      <div class="card" id="isiTrendCard" hidden>
+        <div class="card-head">
+          <div>
+            <h3>ISI 睡眠严重程度</h3>
+            <p class="sub" id="isiTrendSub">—</p>
+          </div>
+          <div style="text-align:right">
+            <div class="t-title-lg num" id="isiLast">—</div>
+            <div class="t-label-sm faint" id="isiLastDate">—</div>
+          </div>
+        </div>
+        <div class="chart-box">
+          <svg class="chart" id="chartISI" viewBox="0 0 320 168" preserveAspectRatio="none"></svg>
+        </div>
+      </div>
+
+      <!-- 依从性 -->
+      <div class="card" id="adhCard">
+        <div class="card-head">
+          <div>
+            <h3>依从性</h3>
+            <p class="sub" id="adhSub">近 14 天上床与起床的偏差</p>
+          </div>
+        </div>
+        <div class="stat-grid" style="margin:14px 0 0">
+          <div class="stat"><b id="adhOnTime">—</b><small>准时率</small></div>
+          <div class="stat"><b id="adhDelta">—</b><small>平均偏差</small></div>
+          <div class="stat"><b id="adhWake">—</b><small>起床准时</small></div>
+        </div>
+        <p class="t-body-md dim" id="adhText" style="margin-top:10px">—</p>
+      </div>
+
+      <!-- 关联观察 -->
+      <div class="card" id="corrCard">
+        <div class="card-head">
+          <div>
+            <h3>关联观察</h3>
+            <p class="sub">只看向均值差，不代表因果</p>
+          </div>
+        </div>
+        <div id="corrList" style="margin-top:10px"></div>
       </div>
 
       <div class="stat-grid" style="grid-template-columns:repeat(2,1fr)">
@@ -501,6 +588,18 @@
     <p class="t-label-sm faint" style="margin-bottom:12px">CBT-I 是每周调一次，采纳后 7 天内不再给新建议。</p>
     <button class="btn outlined block" id="btnResetAdopt">重置滴定节奏</button>
 
+
+    <div class="section-title"><h2>提醒</h2></div>
+    <div id="reminderBox">
+      <p class="t-label-sm faint" style="margin-bottom:8px">只在安卓 App 内可用；网页版不显示。</p>
+      <div id="reminderList"></div>
+    </div>
+
+    <div class="section-title"><h2>筛查</h2></div>
+    <div class="inline-note" id="screenState" style="margin-bottom:12px">—</div>
+    <button class="btn outlined block" id="btnRedoScreen">重新做红旗筛查</button>
+
+
     <div class="section-title"><h2>数据</h2></div>
     <div class="inline-note" style="margin-bottom:12px">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
@@ -514,11 +613,145 @@
     <input type="file" id="fileImport" accept="application/json" hidden>
     <button class="btn danger block" id="btnWipe">清空全部记录</button>
 
-    <p class="t-label-sm faint" style="text-align:center;margin-top:20px" id="aboutLine">归眠 v2.0.1 · 数据只在本机 · 不替代医生诊断</p>
+    <p class="t-label-sm faint" style="text-align:center;margin-top:20px" id="aboutLine">归眠 v3.0.0 · 数据只在本机 · 不替代医生诊断</p>
 
     <div class="saveBar">
       <button class="btn filled block" id="btnSaveSettings">保存设置</button>
     </div>
+  </div>
+</div>
+
+
+<!-- ============ ISI 量表弹层 ============ -->
+<div class="sheet-wrap" id="isiSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="isiTitle">
+    <div class="grab"></div>
+    <h3 id="isiTitle">睡眠严重程度（近两周）</h3>
+    <p class="sheet-sub">每题按最近两周的真实感受选，没有对错。</p>
+    <div class="isi-progress"><i id="isiProgress"></i></div>
+    <div id="isiQuestions"></div>
+    <div class="saveBar">
+      <button class="btn text" data-close>取消</button>
+      <button class="btn filled" id="btnSubmitIsi" style="flex:1" disabled>提交评估</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 红旗筛查弹层 ============ -->
+<div class="sheet-wrap" id="screenSheet">
+  <div class="mask"></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="screenTitle">
+    <div class="grab"></div>
+    <h3 id="screenTitle">先确认几件事</h3>
+    <p class="sheet-sub">这几项决定你能不能安全地做睡眠限制。只存本机，可以之后再改。</p>
+    <div id="screenQuestions"></div>
+    <div id="screenResult" hidden></div>
+    <div class="saveBar">
+      <button class="btn text" id="btnSkipScreen">先跳过</button>
+      <button class="btn filled" id="btnSubmitScreen" style="flex:1">提交</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ESS 白天嗜睡弹层 ============ -->
+<div class="sheet-wrap" id="essSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="essTitle">
+    <div class="grab"></div>
+    <h3 id="essTitle">白天嗜睡（ESS）</h3>
+    <p class="sheet-sub">最近一段时间，下列场景打瞌睡的频率。</p>
+    <div id="essQuestions"></div>
+    <div class="saveBar">
+      <button class="btn text" data-close>取消</button>
+      <button class="btn filled" id="btnSubmitEss" style="flex:1">提交</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 想法记录弹层 ============ -->
+<div class="sheet-wrap" id="thoughtSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="thoughtTitle">
+    <div class="grab"></div>
+    <h3 id="thoughtTitle">拆一个睡眠想法</h3>
+    <p class="sheet-sub">把「自动冒出来的念头」写下来，再找一个更平衡的说法。</p>
+    <div class="field"><label for="thSituation">情境</label>
+      <input id="thSituation" type="text" placeholder="比如：躺下 40 分钟还没睡着"></div>
+    <div class="field"><label for="thThought">自动想法</label>
+      <input id="thThought" type="text" placeholder="比如：今晚睡不好，明天就全完了"></div>
+    <div class="field"><label for="thEvidence">支持与反对的证据</label>
+      <textarea id="thEvidence" placeholder="支持：上次没睡好确实很累；反对：也有睡 5 小时但状态还行的时候"></textarea></div>
+    <div class="field"><label for="thBalanced">更平衡的想法</label>
+      <input id="thBalanced" type="text" placeholder="比如：今天会更累，但不等于会搞砸，明天还能补"></div>
+    <div class="two">
+      <div class="field"><label for="thBefore">情绪强度（前）</label><input id="thBefore" type="number" min="0" max="10" value="7"></div>
+      <div class="field"><label for="thAfter">情绪强度（后）</label><input id="thAfter" type="number" min="0" max="10" value="4"></div>
+    </div>
+    <div class="inline-note" style="margin-bottom:12px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><use href="#i-book"/></svg>
+      <div>常见例子：「今晚睡不好，明天就全完了」「必须睡够 8 小时才算睡好」「躺下就该马上睡着」。</div>
+    </div>
+    <button class="btn filled block" id="btnSaveThought">保存这条</button>
+    <div class="divider"></div>
+    <div class="list" id="thoughtList"></div>
+  </div>
+</div>
+
+<!-- ============ 放松训练弹层 ============ -->
+<div class="sheet-wrap" id="relaxSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="relaxTitle">
+    <div class="grab"></div>
+    <h3 id="relaxTitle">放松训练</h3>
+    <div class="seg wide" id="segRelax" style="margin-bottom:16px">
+      <button type="button" class="on" data-mode="breath">呼吸</button>
+      <button type="button" data-mode="pmr">肌肉放松</button>
+    </div>
+
+    <div id="breathPane">
+      <div class="breath-wrap"><div class="breath-circle" id="breathCircle"><span id="breathText">准备</span></div></div>
+      <div class="seg wide" id="segBreathMin" style="margin:16px 0">
+        <button type="button" data-min="3">3 分钟</button>
+        <button type="button" class="on" data-min="5">5 分钟</button>
+        <button type="button" data-min="10">10 分钟</button>
+      </div>
+      <p class="t-body-md dim" style="text-align:center">4 秒吸气 → 4 秒屏息 → 6 秒呼气，跟着圆圈缩放。</p>
+      <button class="btn filled block" id="btnBreathToggle" style="margin-top:12px">开始</button>
+    </div>
+
+    <div id="pmrPane" hidden>
+      <p class="t-body-md dim" id="pmrStep" style="min-height:88px">准备开始：找个安静的地方坐下或躺下。</p>
+      <div class="row" style="margin-top:12px">
+        <button class="btn tonal" id="btnPmrPrev">上一步</button>
+        <button class="btn filled" id="btnPmrNext">下一步</button>
+      </div>
+      <p class="t-label-sm faint" id="pmrTimer" style="margin-top:10px;text-align:center"></p>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 刺激控制清单 ============ -->
+<div class="sheet-wrap" id="controlSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="controlTitle">
+    <div class="grab"></div>
+    <h3 id="controlTitle">刺激控制清单</h3>
+    <p class="sheet-sub">CBT-I 里最有效的一条：把「床」和「睡着」重新绑定。</p>
+    <div id="controlList"></div>
+    <p class="t-label-sm faint" id="controlRate" style="margin-top:12px"></p>
+  </div>
+</div>
+
+<!-- ============ 睡眠卫生周自查 ============ -->
+<div class="sheet-wrap" id="hygieneSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="hygieneTitle">
+    <div class="grab"></div>
+    <h3 id="hygieneTitle">本周睡眠卫生</h3>
+    <p class="sheet-sub">做到的打勾，不用全做到，也不打分。</p>
+    <div id="hygieneList"></div>
+    <p class="t-label-sm faint" id="hygieneFoot" style="margin-top:12px"></p>
   </div>
 </div>
 
@@ -556,6 +789,7 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="vendor/dexie.min.js"></script>
-<script src="app.js?v=201"></script>
+<script src="core.js?v=300"></script>
+<script src="app.js?v=300"></script>
 </body>
 </html>
