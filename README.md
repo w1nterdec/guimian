@@ -189,7 +189,7 @@ system prompt 里写死了三条硬边界：不做诊断、不给药物剂量、
 ## 测试
 
 ```bash
-npm test        # node --test tests/，26 条用例覆盖滴定/护栏/门槛/量表/依从性
+npm test        # node --test tests/core.test.js + tests/v301-*.test.js，39 条用例覆盖滴定/护栏/门槛/量表/依从性/提醒 ID/导入重算
 ```
 
 ## 已知缺口
@@ -209,3 +209,4 @@ npm test        # node --test tests/，26 条用例覆盖滴定/护栏/门槛/�
 4. **v2.0**：M3 材质重做（三主题 + 纯黑 + 玻璃 dock）；日记改月历/列表双模式并支持任意日期补记；统计范围 7/14/30/90/全部；样本门槛改双条件；滴定接入 LLM 评审并加代码护栏与决策日志；迁移前自动快照 `kv.backup-pre-v2` 并校验条数；导入兼容 v1.2 备份；SW 升 `guimian-v3.3`，versionName 2.0.0 / versionCode 4。详见 `docs/release-v2.0.md`。
 5. **v3.0**：ISI 量表、红旗筛查（分级决定窗口下限）、ESS、四个行为模块、依从性与关联观察、本地提醒（POST_NOTIFICATIONS / SCHEDULE_EXACT_ALARM）、`allowBackup=false`；纯逻辑抽到 `dist/core.js` 并加 `node:test` 26 条用例。详见 `docs/release-v3.0.md`。
 6. **v1.2 图标**：新增 `tools/final_icon.py`，月牙 + 上下两条「睡眠窗口」线；Android 自适应图标（前景层 66% 安全区）+ 5 档 mipmap + 48/72px 光学补偿版；PWA 补 `icon-maskable-512`，manifest 加 `id`、`description`、`shortcuts`。
+7. **v3.0.1**：3 个 P1 + 8 个 P2 修复 —— 提醒 ID 分段（1100/1200/1300/1400）不再互相覆盖；ISI 延后改为推后 3 天、满两次后卡片常驻；滴定/护栏统一「delta === next − cur、|delta| ≤ 15」，cur 低于筛查下限时先向下限靠拢；boot 不再申请通知权限；补提醒重排触发点；导入重算筛查与量表总分；AI payload 带 ISI/依从性/筛查；呼吸按 4-4-6 相位计时、PMR 每步 30 秒自动计时；设置页显示精确闹钟状态。`npm test` 39 条用例。详见 `docs/release-v3.0.1.md`。
