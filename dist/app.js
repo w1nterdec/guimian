@@ -2319,7 +2319,7 @@ function renderModules() {
 
 /* ---------------- 提醒（Capacitor LocalNotifications） ---------------- */
 const LN = () => window.Capacitor?.Plugins?.LocalNotifications;
-const REMINDER_IDS = { diary: 1001, bedtime: 1002, isi: 1003, weekly: 1004 };
+const REMINDER_IDS = C.REMINDER_IDS;   // 分段 ID 在 core.js：晨间 1100+d / 睡前 1200+d / ISI 1300 / 每周 1400
 
 function renderReminders() {
   const box = $('#reminderList');
@@ -2397,7 +2397,7 @@ async function scheduleReminders() {
     if (r.diary !== false) {
       const t = at(wake + 30);
       if (t > new Date()) list.push({
-        id: REMINDER_IDS.diary + d, title: '昨晚睡得怎么样？',
+        id: C.reminderId('diary', d), title: '昨晚睡得怎么样？',
         body: '花 1 分钟记一下，今晚的建议才准。',
         schedule: { at: t, allowWhileIdle: true }, extra: { route: 'record' },
         channelId: 'diary',
@@ -2406,7 +2406,7 @@ async function scheduleReminders() {
     if (r.bedtime !== false) {
       const t = at(normMin(bed - 30));
       if (t > new Date()) list.push({
-        id: REMINDER_IDS.bedtime + d, title: `今晚建议 ${toHM(bed)} 上床`,
+        id: C.reminderId('bedtime', d), title: `今晚建议 ${toHM(bed)} 上床`,
         body: '提前 30 分钟收尾：调暗灯光，把手机放下。',
         schedule: { at: t, allowWhileIdle: true }, extra: { route: 'tonight' },
         channelId: 'bedtime',
@@ -2415,13 +2415,13 @@ async function scheduleReminders() {
   }
   if (r.isi !== false && isiDue()) {
     const t = new Date(); t.setDate(t.getDate() + 1); t.setHours(10, 0, 0, 0);
-    list.push({ id: REMINDER_IDS.isi, title: '该做双周评估了', body: '7 道题，1 分钟。',
+    list.push({ id: C.reminderId('isi'), title: '该做双周评估了', body: '7 道题，1 分钟。',
       schedule: { at: t, allowWhileIdle: true }, extra: { route: 'isi' }, channelId: 'diary' });
   }
   if (r.weekly) {
     const t = new Date();
     t.setDate(t.getDate() + ((7 - t.getDay()) % 7 || 7)); t.setHours(20, 0, 0, 0);
-    list.push({ id: REMINDER_IDS.weekly, title: '这周的睡眠回顾', body: '看看趋势，决定下周是否调窗口。',
+    list.push({ id: C.reminderId('weekly'), title: '这周的睡眠回顾', body: '看看趋势，决定下周是否调窗口。',
       schedule: { at: t, allowWhileIdle: true }, extra: { route: 'trend' }, channelId: 'diary' });
   }
 

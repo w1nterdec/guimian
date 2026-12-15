@@ -28,6 +28,9 @@
   /* 红旗筛查的窗口下限：pass 300 / caution 330 / high 360 */
   const FLOOR = { pass: 300, caution: 330, high: 360 };
 
+  /* 本地提醒 ID 分段（互不重叠）：晨间 1100+d / 睡前 1200+d（d=0..6）/ ISI 1300 / 每周 1400 */
+  const REMINDER_IDS = { diary: 1100, bedtime: 1200, isi: 1300, weekly: 1400, days: 7 };
+
   /* ---------------- 时间工具 ---------------- */
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -69,6 +72,27 @@
     return Math.min(hi, Math.max(lo, Math.round(n)));
   }
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /** 提醒 ID：day 偏移只对晨间/睡前有意义（0..6），ISI/每周为固定 ID */
+  function reminderId(kind, dayOffset = 0) {
+    const base = REMINDER_IDS[kind];
+    if (typeof base !== 'number') return null;
+    if (kind === 'diary' || kind === 'bedtime') {
+      return base + clampNum(dayOffset, 0, REMINDER_IDS.days - 1);
+    }
+    return base;
+  }
+
+  /** 一次 7 天全量排程会用到的全部提醒 ID（晨间+睡前+ISI+每周），用于断言无重复 */
+  function reminderIds(days = REMINDER_IDS.days) {
+    const out = [];
+    const n = clampNum(days, 1, REMINDER_IDS.days);
+    for (let d = 0; d < n; d++) {
+      out.push(reminderId('diary', d), reminderId('bedtime', d));
+    }
+    out.push(REMINDER_IDS.isi, REMINDER_IDS.weekly);
+    return out;
+  }
 
   function dayDiff(fromISO, toISO) {
     const a = new Date(fromISO + 'T00:00:00');
@@ -463,8 +487,9 @@
 
   /* ---------------- 导出 ---------------- */
   const api = {
-    LIMITS, GATE, FLOOR,
+    LIMITS, GATE, FLOOR, REMINDER_IDS,
     pad, todayISO, parseDateISO, parseHM, normMin, toHM, fmtDur, clampNum, clamp, dayDiff, minutesBetween,
+    reminderId, reminderIds,
     analyze, entriesInRange, statsFor, sampleGate, lockState, titration, guardAI, sanitizeEntry,
     ISI_ITEMS, ISI_OPTIONS, isiTotal, isiSeverity, isiInterpret,
     ESS_SCENES, ESS_OPTIONS, essTotal, essLevel,
