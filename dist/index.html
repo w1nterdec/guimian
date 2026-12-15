@@ -9,7 +9,7 @@
 <title>归眠 · CBT-I 睡眠教练</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="style.css?v=200">
+<link rel="stylesheet" href="style.css?v=201">
 </head>
 <body>
 
@@ -275,6 +275,24 @@
 
     <!-- ============ 教练 ============ -->
     <section class="view" id="v-coach">
+      <div class="coach-bar glass" id="coachBar">
+        <div class="cb-title" id="chatTitle">新的对话</div>
+        <div class="cb-actions">
+          <button class="icon-btn" id="btnNewChat" aria-label="新对话" title="新对话">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round"><use href="#i-plus"/></svg>
+          </button>
+          <button class="icon-btn" id="btnHistory" aria-label="历史对话" title="历史对话">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg>
+          </button>
+          <button class="icon-btn" id="btnClearChat" aria-label="清空当前对话" title="清空当前对话">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+                 stroke-linecap="round" stroke-linejoin="round"><use href="#i-trash"/></svg>
+          </button>
+        </div>
+      </div>
+
       <div class="chat" id="chat"></div>
       <div class="empty" id="chatEmpty">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"
@@ -283,7 +301,12 @@
       </div>
       <div class="chips" id="chips"></div>
 
-      <div class="composer">
+      <button class="back-bottom glass" id="btnBackBottom" hidden aria-label="回到底部">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round"><use href="#i-down"/></svg>
+      </button>
+
+      <div class="composer glass">
         <textarea id="input" rows="1" placeholder="说说昨晚… 或问：今晚该几点上床？"></textarea>
         <button class="send" id="btnSend" aria-label="发送">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -295,7 +318,7 @@
 </div>
 
 <!-- ============ Dock ============ -->
-<nav class="dock" id="dock" aria-label="主导航">
+<nav class="dock glass" id="dock" aria-label="主导航">
   <div class="dock-ind" id="dockInd" aria-hidden="true"></div>
   <button class="dock-item" data-view="tonight" aria-current="page">
     <svg class="line-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><use href="#i-moon"/></svg>
@@ -491,10 +514,26 @@
     <input type="file" id="fileImport" accept="application/json" hidden>
     <button class="btn danger block" id="btnWipe">清空全部记录</button>
 
-    <p class="t-label-sm faint" style="text-align:center;margin-top:20px" id="aboutLine">归眠 v2.0.0 · 数据只在本机 · 不替代医生诊断</p>
+    <p class="t-label-sm faint" style="text-align:center;margin-top:20px" id="aboutLine">归眠 v2.0.1 · 数据只在本机 · 不替代医生诊断</p>
 
     <div class="saveBar">
       <button class="btn filled block" id="btnSaveSettings">保存设置</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 历史会话弹层 ============ -->
+<div class="sheet-wrap" id="historySheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="grab"></div>
+    <h3 id="historyTitle">历史对话</h3>
+    <p class="sheet-sub">最多保留 20 个会话，每个 100 条消息。</p>
+    <div class="list" id="sessionList"></div>
+    <div class="empty" id="sessionEmpty" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"
+           stroke-linecap="round" stroke-linejoin="round"><use href="#i-chat"/></svg>
+      <div>还没有别的对话。点右上角「+」开一个新的。</div>
     </div>
   </div>
 </div>
@@ -517,6 +556,6 @@
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script src="vendor/dexie.min.js"></script>
-<script src="app.js?v=200"></script>
+<script src="app.js?v=201"></script>
 </body>
 </html>

@@ -39,15 +39,6 @@
   --font: -apple-system, BlinkMacSystemFont, "PingFang SC", "MiSans", "HarmonyOS Sans SC",
           "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 
-  /* 兼容旧变量名（沿用处不新增） */
-  --ink: var(--md-on-surface);
-  --ink-dim: var(--md-on-surface-variant);
-  --ink-faint: var(--md-outline);
-  --gold: var(--md-tertiary);
-  --sage: var(--md-primary);
-  --ok: var(--md-primary);
-  --warn: var(--md-tertiary);
-  --danger: var(--md-error);
 }
 
 [data-theme="light"] {
@@ -464,6 +455,35 @@ input, select, textarea { font-family: inherit; }
 .badge.warn { background: var(--md-tertiary-container); color: var(--md-on-tertiary-container); }
 .badge.bad { background: var(--md-error-container); color: var(--md-on-error-container); }
 
+/* ============ 液态玻璃（dock / 教练管理栏 / 输入栏 / 回到底部共用） ============ */
+.glass {
+  position: relative;
+  background: color-mix(in srgb, var(--md-surface-container) 55%, transparent);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: 0 16px 40px rgba(0,0,0,.28), 0 4px 12px rgba(0,0,0,.18),
+              inset 0 1px 0 rgba(255,255,255,.18);
+  isolation: isolate;
+}
+.glass::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px;
+  background: linear-gradient(135deg, rgba(255,255,255,.5), transparent 40%, transparent 60%, rgba(255,255,255,.25));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  pointer-events: none; z-index: 1;
+}
+[data-theme="light"] .glass {
+  box-shadow: 0 16px 40px rgba(23,29,26,.16), 0 4px 12px rgba(23,29,26,.10),
+              inset 0 1px 0 rgba(255,255,255,.6);
+}
+[data-theme="light"] .glass::before {
+  background: linear-gradient(135deg, rgba(255,255,255,.9), transparent 45%, transparent 55%, rgba(255,255,255,.5));
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass { background: color-mix(in srgb, var(--md-surface-container) 92%, transparent); }
+}
+
 /* ============ Dock（液态玻璃岛） ============ */
 .dock {
   position: fixed; left: 50%; transform: translateX(-50%);
@@ -472,28 +492,7 @@ input, select, textarea { font-family: inherit; }
   display: grid; grid-template-columns: repeat(4, 1fr); align-items: center;
   padding: 0 var(--sp-2);
   border-radius: var(--r-full);
-  background: color-mix(in srgb, var(--md-surface-container) 55%, transparent);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  box-shadow: 0 16px 40px rgba(0,0,0,.28), 0 4px 12px rgba(0,0,0,.18),
-              inset 0 1px 0 rgba(255,255,255,.18);
-  z-index: 40; isolation: isolate;
-}
-/* 渐变描边：伪元素 + mask 只留 1px */
-.dock::before {
-  content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px;
-  background: linear-gradient(135deg, rgba(255,255,255,.5), transparent 40%, transparent 60%, rgba(255,255,255,.25));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor; mask-composite: exclude;
-  pointer-events: none; z-index: 1;
-}
-[data-theme="light"] .dock {
-  box-shadow: 0 16px 40px rgba(23,29,26,.16), 0 4px 12px rgba(23,29,26,.10),
-              inset 0 1px 0 rgba(255,255,255,.6);
-}
-[data-theme="light"] .dock::before {
-  background: linear-gradient(135deg, rgba(255,255,255,.9), transparent 45%, transparent 55%, rgba(255,255,255,.5));
+  z-index: 40;
 }
 
 .dock .dock-ind {
@@ -518,10 +517,6 @@ input, select, textarea { font-family: inherit; }
 .dock-item[aria-current="page"] .line-ico { display: none; }
 .dock-item[aria-current="page"] .fill-ico { display: block; }
 .dock-item:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .dock { background: color-mix(in srgb, var(--md-surface-container) 92%, transparent); }
-}
 
 /* ============ 底部弹层 ============ */
 .sheet-wrap { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
@@ -555,7 +550,39 @@ input, select, textarea { font-family: inherit; }
 }
 
 /* ============ 教练对话 ============ */
-.chat { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) 0 var(--sp-6); }
+.chat { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) 0 calc(180px + var(--kb, 0px)); }
+
+/* 教练管理栏：与 dock 同款玻璃，吸在顶栏下 */
+.coach-bar {
+  position: sticky; top: calc(52px + env(safe-area-inset-top));
+  z-index: 25;
+  display: flex; align-items: center; gap: var(--sp-2);
+  border-radius: var(--r-full);
+  padding: 5px 5px 5px var(--sp-4);
+  margin: var(--sp-2) 0 var(--sp-3);
+}
+.cb-title {
+  flex: 1; min-width: 0;
+  font-size: 13.5px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cb-actions { display: flex; gap: 2px; flex: none; }
+.cb-actions .icon-btn { width: 40px; height: 40px; }
+
+/* 回到底部：玻璃小圆钮 */
+.back-bottom {
+  position: fixed;
+  right: max(16px, calc(50% - 348px));
+  bottom: calc(152px + env(safe-area-inset-bottom) + var(--kb, 0px));
+  width: 44px; height: 44px;
+  border: 0; border-radius: var(--r-full);
+  display: grid; place-items: center;
+  color: var(--md-on-surface);
+  cursor: pointer; z-index: 36;
+  transition: opacity var(--t-state), transform var(--t-state) var(--ease-emph);
+}
+.back-bottom[hidden] { display: none !important; }
+.back-bottom:active { transform: scale(.94); }
 .msg {
   max-width: 86%; padding: var(--sp-3) var(--sp-4);
   border-radius: var(--r-lg); font-size: 15px; line-height: 1.75;
@@ -571,14 +598,13 @@ input, select, textarea { font-family: inherit; }
 
 .composer {
   position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(90px + env(safe-area-inset-bottom));
+  bottom: calc(90px + env(safe-area-inset-bottom) + var(--kb, 0px));
   width: min(92vw, 680px);
   display: flex; align-items: flex-end; gap: var(--sp-2);
-  background: var(--md-surface-container-high);
   border-radius: var(--r-xl);
   padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4);
-  box-shadow: 0 12px 32px rgba(0,0,0,.22);
   z-index: 35;
+  transition: bottom 180ms var(--ease-emph);
 }
 .composer textarea {
   flex: 1; border: 0; background: transparent; color: var(--md-on-surface);
