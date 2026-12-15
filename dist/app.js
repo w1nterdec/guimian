@@ -817,6 +817,7 @@ function openSheet(sel) {
   sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-modal', 'true');
   const first = sheet.querySelector('input:not([type=hidden]), select, textarea, button');
+  refreshSegs(wrap);
   setTimeout(() => first?.focus({ preventScroll: true }), 80);
 }
 
@@ -847,6 +848,13 @@ const getSeg = (sel) => {
 };
 
 /** 分段控件的滑块指示器 */
+/** 重新摆放某个范围内的所有分段指示器（视图/弹层从隐藏变为可见时必须调） */
+function refreshSegs(scope = document) {
+  requestAnimationFrame(() => {
+    scope.querySelectorAll('.seg').forEach((s) => { if (s.id) moveSegInd('#' + s.id); });
+  });
+}
+
 function moveSegInd(sel) {
   const seg = $(sel);
   if (!seg) return;
@@ -1549,6 +1557,8 @@ function switchView(name) {
     else t.removeAttribute('aria-current');
   });
   moveDockInd(name);
+  // 视图刚显示时 offsetWidth 才有值，指示器必须在这之后再摆
+  refreshSegs(document.getElementById('v-' + name) || document);
   window.scrollTo({ top: 0, behavior: 'instant' in document.documentElement.style ? 'instant' : 'auto' });
 }
 
@@ -1686,11 +1696,8 @@ function bind() {
   // 采纳确认
   $('#btnConfirmAdopt').addEventListener('click', confirmAdopt);
 
-  // 分段控件的滑块初始化
-  $$('.seg').forEach((seg) => {
-    const on = seg.querySelector('button.on');
-    if (on) setTimeout(() => moveSegInd('#' + seg.id), 60);
-  });
+  // 分段控件的滑块初始化（隐藏容器里的要先等可见）
+  setTimeout(() => refreshSegs(document), 80);
 
   // 关弹层
   $$('[data-close]').forEach((m) => m.addEventListener('click', () => {
