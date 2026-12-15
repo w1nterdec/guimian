@@ -13,6 +13,6 @@
     "typescript": "^7.0.2"
   },
   "scripts": {
-    "test": "node --test tests/core.test.js tests/v301-reminders.test.js tests/v301-isi.test.js tests/v301-titration.test.js"
+    "test": "node --test tests/core.test.js tests/v301-reminders.test.js tests/v301-isi.test.js tests/v301-titration.test.js tests/v301-import.test.js"
   }
 }

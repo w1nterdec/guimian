@@ -594,6 +594,15 @@
     <div id="reminderBox">
       <p class="t-label-sm faint" style="margin-bottom:8px">只在安卓 App 内可用；网页版不显示。</p>
       <div id="reminderList"></div>
+      <div class="inline-note" id="exactAlarmBox" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+             stroke-linecap="round" stroke-linejoin="round"><use href="#i-clock"/></svg>
+        <div>
+          <div id="exactAlarmText">精确闹钟：—</div>
+          <div class="hint">开启后提醒更准时，不开也能用、可能差几分钟。</div>
+          <button class="btn text sm" id="btnExactAlarm" hidden style="padding-left:0">去系统设置开启</button>
+        </div>
+      </div>
     </div>
 
     <div class="section-title"><h2>筛查</h2></div>
@@ -622,6 +631,22 @@
   </div>
 </div>
 
+
+<!-- ============ 通知权限说明弹层 ============ -->
+<div class="sheet-wrap" id="notifSheet">
+  <div class="mask" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="notifTitle">
+    <div class="grab"></div>
+    <h3 id="notifTitle">开启提醒</h3>
+    <p class="t-body-md dim">提醒由系统本地通知完成：只在设定时间发一条提醒，不联网、不上传任何数据，日记仍然只存在这台手机上。之后可以随时在设置里关掉，或单独关闭某一项。</p>
+    <p class="t-label-sm faint">下一步系统会询问通知权限。</p>
+    <p class="t-label-sm faint" id="notifDenyHint" hidden>系统没有给通知权限，开关已回到关闭。<br>需要时可以到 <b>系统设置 → 应用 → 归眠 → 通知</b> 手动开启。</p>
+    <div class="row" style="gap:8px;margin-top:16px">
+      <button class="btn tonal" id="btnNotifCancel" style="flex:1">暂不开启</button>
+      <button class="btn filled" id="btnNotifAllow" style="flex:1">允许并开启</button>
+    </div>
+  </div>
+</div>
 
 <!-- ============ ISI 量表弹层 ============ -->
 <div class="sheet-wrap" id="isiSheet">
@@ -725,6 +750,7 @@
       <p class="t-body-md dim" id="pmrStep" style="min-height:88px">准备开始：找个安静的地方坐下或躺下。</p>
       <div class="row" style="margin-top:12px">
         <button class="btn tonal" id="btnPmrPrev">上一步</button>
+        <button class="btn tonal" id="btnPmrPause">暂停</button>
         <button class="btn filled" id="btnPmrNext">下一步</button>
       </div>
       <p class="t-label-sm faint" id="pmrTimer" style="margin-top:10px;text-align:center"></p>

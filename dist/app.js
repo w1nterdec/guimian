@@ -156,8 +156,8 @@ const statsFor = (days) => C.statsFor(entries, days, todayISO());
 const sampleGate = () => C.sampleGate(entries, todayISO());
 const lockState = () => C.lockState(settings, todayISO());
 
-/** 红旗筛查抬高的窗口下限（没做筛查时用 300） */
-const floorMin = () => (screening && screening.floorMin) || LIMITS.MIN_WINDOW;
+/** 红旗筛查抬高的窗口下限（没做筛查时用 300；任何来源都钳制在 300–420 分钟） */
+const floorMin = () => C.normFloor(screening && screening.floorMin);
 
 const titration = () => C.titration(entries, settings, todayISO(), floorMin());
 
@@ -703,6 +703,7 @@ function closeSheet(sel) {
   if (!wrap.classList.contains('on')) return;
   wrap.classList.remove('on');
   document.body.style.overflow = '';
+  if (sel === '#relaxSheet') stopRelaxTimers();
   lastFocused?.focus?.({ preventScroll: true });
 }
 
@@ -710,8 +711,10 @@ const anySheetOpen = () => $$('.sheet-wrap.on').length > 0;
 function closeTopSheet() {
   const open = $$('.sheet-wrap.on');
   if (!open.length) return false;
-  open[open.length - 1].classList.remove('on');
+  const wrap = open[open.length - 1];
+  wrap.classList.remove('on');
   document.body.style.overflow = '';
+  if (wrap.id === 'relaxSheet') stopRelaxTimers();
   return true;
 }
 
@@ -813,6 +816,7 @@ async function saveEntry() {
   closeSheet('#entrySheet');
   toast('已保存');
   renderAll();
+  scheduleReminders().catch(() => {});   // 已记录的日期不再提醒晨间日记
 }
 
 async function deleteEntry() {
@@ -824,6 +828,7 @@ async function deleteEntry() {
   closeSheet('#entrySheet');
   toast('已删除');
   renderAll();
+  scheduleReminders().catch(() => {});
 }
 
 /* ---------------- 设置 ---------------- */
@@ -917,6 +922,7 @@ async function persistSettings() {
   closeSheet('#settingsSheet');
   fillSettingsUI();
   renderAll();
+  scheduleReminders().catch(() => {});   // 起床时间 / 窗口变了 → 睡前提醒时间跟着更新
 }
 
 async function clearKey() {
@@ -945,6 +951,30 @@ CBT-I 原则：
 输出 JSON 结构（字段一个都不能少）：
 {"action":"widen|hold|tighten","deltaMin":-15|0|15,"rationale":"中文，引用具体数字，80 字以内","risks":["中文风险提示"],"confidence":0.0-1.0}`;
 
+/** 依从性 + ISI + 筛查摘要（AI payload 共用；v3.0.0 发布说明写了但未接上，v3.0.1 补齐） */
+function evidenceSummary() {
+  const lines = [];
+  const last = isiLatest();
+  if (last) {
+    const base = isiBaseline();
+    const sev = C.isiSeverity(last.total);
+    const d = base && base.date !== last.date ? last.total - base.total : null;
+    lines.push(`最近 ISI：${last.date} 总分 ${last.total}/28（${sev.label}）`
+      + (d === null ? '，暂无基线对比' : `，较基线 ${d > 0 ? '+' : ''}${d} 分`));
+  } else {
+    lines.push('最近 ISI：还没有做过');
+  }
+  const a = C.adherence(entries, settings, todayISO(), 14);
+  lines.push(a
+    ? `近 14 天依从性：准时率 ${Math.round(a.onTimeRate * 100)}%，平均偏差 ${a.avgDelta > 0 ? '+' : ''}${Math.round(a.avgDelta)} 分钟，连续记录 ${a.streak} 天（${a.n} 晚）`
+    : '近 14 天依从性：有效记录不足');
+  const lv = screening
+    ? (screening.level === 'pass' ? '通过' : screening.level === 'caution' ? '需谨慎' : '高风险')
+    : '未做';
+  lines.push(`红旗筛查：${lv}，当前窗口下限 ${fmtDur(floorMin())}`);
+  return lines;
+}
+
 function reviewPayload() {
   const stat28 = statsFor(LIMITS.AI_DAYS) || statsFor(0);
   const gate = sampleGate();
@@ -963,6 +993,7 @@ function reviewPayload() {
     lines.push('没有任何有效记录。');
   }
   lines.push(`规则引擎当前结论：delta ${rule.delta}，建议窗口 ${rule.next} 分钟（${rule.text}）。`);
+  lines.push(...evidenceSummary());
   return lines.join('\n');
 }
 
@@ -1012,15 +1043,16 @@ async function runAIReview() {
     const json = await res.json();
     const text = json?.choices?.[0]?.message?.content || '';
     const parsed = JSON.parse(text.replace(/^```json\s*|\s*```$/g, '').trim());
+    const raw = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
 
     aiReview = {
-      action: parsed.action,
-      deltaMin: Number(parsed.deltaMin),
-      rationale: String(parsed.rationale || '').slice(0, 300),
-      risks: Array.isArray(parsed.risks) ? parsed.risks.slice(0, 4).map((r) => String(r).slice(0, 120)) : [],
-      confidence: clamp(Number(parsed.confidence) || 0, 0, 1),
+      action: raw.action,
+      deltaMin: Number(raw.deltaMin),
+      rationale: String(raw.rationale || '').slice(0, 300),
+      risks: Array.isArray(raw.risks) ? raw.risks.slice(0, 4).map((r) => String(r).slice(0, 120)) : [],
+      confidence: clamp(Number(raw.confidence) || 0, 0, 1),
       at: Date.now(),
-      guarded: guardAI(parsed, rule),
+      guarded: guardAI(raw, rule),
     };
     toast('AI 评审完成');
   } catch (err) {
@@ -1089,6 +1121,7 @@ async function confirmAdopt() {
   fillSettingsUI();
   renderAll();
   toast(`窗口已改为 ${fmtDur(to)}，7 天内不再调整`);
+  scheduleReminders().catch(() => {});   // 新窗口 → 睡前提醒时间跟着更新
 }
 
 async function pushLog(item) {
@@ -1144,6 +1177,7 @@ function dataBrief() {
     lines.push('近几晚：' + tail.join('；'));
     lines.push(`滴定建议：${t.text}`);
   }
+  lines.push(...evidenceSummary());
   return lines.join('\n');
 }
 
@@ -1571,24 +1605,27 @@ async function importData(file) {
     await persistChat();
   }
 
-  // v3 数据：逐条校验，非法的丢弃并计数
+  // v3 数据：逐条校验，非法的丢弃并计数；量表总分与筛查分级一律重算，不信文件里的值
   let dropped = 0;
-  const sanScale = (arr, len, max) => (Array.isArray(arr) ? arr : []).filter((x) => {
-    const items = x?.items;
-    const okItems = Array.isArray(items) && items.length === len
-      && items.every((v) => Number.isInteger(v) && v >= 0 && v <= max);
-    const okDate = parseDateISO(String(x?.date || ''));
-    const okTotal = Number.isInteger(Number(x?.total));
-    if (okItems && okDate && okTotal) return true;
-    dropped++; return false;
-  }).map((x) => ({ date: x.date, items: x.items.map(Number), total: Number(x.total) }))
-    .sort((a, b) => (a.date < b.date ? -1 : 1)).slice(-100);
+  const cleanScale = (arr, len, max) => {
+    let invalid = 0;
+    for (const x of arr) {
+      if (!C.sanScale([x], len, max).length) invalid++;
+    }
+    dropped += invalid;
+    return C.sanScale(arr, len, max);
+  };
 
-  if (Array.isArray(d.isi)) { isiList = sanScale(d.isi, 7, 4); await db.kv.put({ k: 'isi', v: isiList }); }
-  if (Array.isArray(d.ess)) { essList = sanScale(d.ess, 8, 3); await db.kv.put({ k: 'ess', v: essList }); }
-  if (d.screening && ['pass', 'caution', 'high'].includes(d.screening.level)) {
-    screening = d.screening;
-    await db.kv.put({ k: 'screening', v: screening });
+  if (Array.isArray(d.isi)) { isiList = cleanScale(d.isi, 7, 4); await db.kv.put({ k: 'isi', v: isiList }); }
+  if (Array.isArray(d.ess)) { essList = cleanScale(d.ess, 8, 3); await db.kv.put({ k: 'ess', v: essList }); }
+  if (d.screening !== undefined && d.screening !== null) {
+    const sc = C.sanScreening(d.screening);     // level / floorMin / crisis 由 answers 重算
+    if (sc) {
+      screening = sc;
+      await db.kv.put({ k: SCREEN_KEY, v: screening });
+    } else {
+      dropped++;                                // answers 缺失或非法：丢弃整条，不覆盖现有筛查
+    }
   }
   if (Array.isArray(d.thoughts)) {
     thoughts = d.thoughts
@@ -1607,9 +1644,17 @@ async function importData(file) {
       .slice(-200);
     await db.kv.put({ k: 'thoughts', v: thoughts });
   }
-  if (d.hygiene && typeof d.hygiene === 'object') {
-    hygiene = d.hygiene;
-    await db.kv.put({ k: 'hygiene', v: hygiene });
+  if (d.hygiene !== undefined && d.hygiene !== null) {
+    const h = d.hygiene;
+    const wk = h && typeof h === 'object' && !Array.isArray(h) && typeof h.weekKey === 'string'
+      ? parseDateISO(h.weekKey) : null;
+    const it = h && typeof h === 'object' && !Array.isArray(h) ? h.items : null;
+    if (wk && it && typeof it === 'object' && !Array.isArray(it)) {
+      const items = {};
+      HYGIENE_ITEMS.forEach(([, key]) => { items[key] = Boolean(it[key]); });   // 只收已知项并统一布尔化
+      hygiene = { weekKey: wk, items };
+      await db.kv.put({ k: 'hygiene', v: hygiene });
+    }
   }
 
   if (Array.isArray(d.titrationLog)) {
@@ -1833,6 +1878,7 @@ async function submitIsi() {
     .slice(-100);
   await db.kv.put({ k: 'isi', v: isiList });
   await saveSettings({ isiSnoozeDays: 0, isiSnoozeCount: 0 });
+  scheduleReminders().catch(() => {});   // 已提交 → 取消 ISI 提醒
 
   const base = isiBaseline();
   const interp = C.isiInterpret(total, base && base.date !== date ? base.total : null);
@@ -1949,7 +1995,7 @@ async function submitScreen() {
   const answers = {};
   for (let i = 1; i <= 9; i++) answers['q' + i] = screeningDraft['q' + i] === true;
   const res = C.screeningLevel(answers);
-  screening = { at: Date.now(), version: 1, answers, level: res.level, floorMin: res.floorMin };
+  screening = { at: Date.now(), version: 1, answers, level: res.level, floorMin: res.floorMin, crisis: res.crisis };
   await db.kv.put({ k: SCREEN_KEY, v: screening });
 
   const box = $('#screenResult');
@@ -2159,37 +2205,44 @@ async function saveThought() {
 }
 
 /* ---------------- 放松：呼吸 ---------------- */
-let breathState = { timer: null, phase: 'idle', remain: 0, total: 5 };
+/* 相位 4-4-6：每个相位按自己的秒数用 setTimeout 串起来；总时长到点精确结束 */
+const BREATH_SEQ = [['吸气', 4, 1.12], ['屏息', 4, 1.12], ['呼气', 6, 0.86]];
+let breathState = { timer: null, remain: 0, total: 5, running: false };
 
-function breathTick() {
+function breathPhase() {
   const circle = $('#breathCircle');
   const txt = $('#breathText');
-  const seq = [['吸气', 4, 1.12], ['屏息', 4, 1.12], ['呼气', 6, 0.86]];
-  let step = Number(circle.dataset.step || 0);
-  const [label, secs, scale] = seq[step % 3];
+  if (!circle || !txt) return;
+  if (breathState.remain <= 0) { stopBreath(true); return; }
+  const step = Number(circle.dataset.step || 0);
+  const [label, secs, scale] = BREATH_SEQ[step % BREATH_SEQ.length];
+  const dur = Math.min(secs, breathState.remain);   // 最后一段按剩余总时长截断，保证总时长准确
   txt.textContent = label;
-  circle.style.transition = `transform ${secs}s ease-in-out`;
+  circle.style.transition = `transform ${dur}s ease-in-out`;
   circle.style.transform = `scale(${scale})`;
-  breathState.remain -= secs;
   circle.dataset.step = String(step + 1);
-  if (breathState.remain <= 0) {
-    stopBreath(true);
-  }
+  breathState.remain -= dur;
+  breathState.timer = setTimeout(breathPhase, dur * 1000);
 }
 
 function startBreath() {
   const circle = $('#breathCircle');
+  clearTimeout(breathState.timer);
   circle.dataset.step = '0';
   circle.style.transform = 'scale(0.86)';
   breathState.remain = breathState.total * 60;
+  breathState.running = true;
   $('#btnBreathToggle').textContent = '停止';
-  breathState.timer = setInterval(breathTick, 4000);
-  breathTick();
+  breathPhase();
 }
 
+function stopRelaxTimers() { stopBreath(); stopPmr(); }
+
 function stopBreath(done = false) {
-  clearInterval(breathState.timer);
+  clearTimeout(breathState.timer);
   breathState.timer = null;
+  breathState.running = false;
+  breathState.remain = 0;
   const circle = $('#breathCircle');
   if (circle) { circle.style.transition = 'transform .4s ease'; circle.style.transform = 'scale(0.86)'; }
   const txt = $('#breathText');
@@ -2211,11 +2264,84 @@ const PMR_STEPS = [
   '脚尖上勾、绷紧小腿和大腿，再完全放松。',
 ];
 let pmrIndex = 0;
+const PMR_STEP_SECS = 30;
+let pmrState = { timer: null, left: 0, paused: false, active: false };
+
+function updatePmrTimer() {
+  const el = $('#pmrTimer');
+  if (el) {
+    el.textContent = pmrState.active
+      ? (pmrState.paused ? `已暂停 · 本步剩余 ${pmrState.left} 秒` : `本步剩余 ${pmrState.left} 秒`)
+      : '';
+  }
+  const btn = $('#btnPmrPause');
+  if (btn) btn.textContent = pmrState.paused ? '继续' : '暂停';
+}
 
 function renderPmr() {
   $('#pmrStep').textContent = `${pmrIndex + 1}/${PMR_STEPS.length} · ${PMR_STEPS[pmrIndex]}`;
   $('#btnPmrPrev').disabled = pmrIndex === 0;
   $('#btnPmrNext').textContent = pmrIndex === PMR_STEPS.length - 1 ? '完成' : '下一步';
+  updatePmrTimer();
+}
+
+/** 每步 30 秒自动计时：每秒递减，到 0 自动进下一步；最后一步到点即完成 */
+function pmrSchedule() {
+  clearTimeout(pmrState.timer);
+  pmrState.timer = setTimeout(pmrTick, 1000);
+}
+
+function pmrTick() {
+  if (!pmrState.active || pmrState.paused) return;
+  pmrState.left -= 1;
+  if (pmrState.left <= 0) { pmrGo(1); return; }
+  updatePmrTimer();
+  pmrSchedule();
+}
+
+function startPmrStep() {
+  clearTimeout(pmrState.timer);
+  pmrState.active = true;
+  pmrState.paused = false;
+  pmrState.left = PMR_STEP_SECS;
+  pmrState.timer = null;
+  updatePmrTimer();
+  pmrSchedule();
+}
+
+function stopPmr() {
+  clearTimeout(pmrState.timer);
+  pmrState.timer = null;
+  pmrState.active = false;
+  pmrState.paused = false;
+  pmrState.left = 0;
+  updatePmrTimer();
+}
+
+/** 跳过 / 上一步 / 自动到点：切步后重新开始本步 30 秒；越过最后一步即完成 */
+function pmrGo(delta) {
+  const next = pmrIndex + delta;
+  if (next >= PMR_STEPS.length) { finishPmr(); return; }
+  if (next < 0) return;
+  pmrIndex = next;
+  renderPmr();
+  startPmrStep();
+}
+
+function finishPmr() {
+  stopPmr();
+  pmrIndex = 0;
+  renderPmr();
+  closeSheet('#relaxSheet');
+  toast('做完了，躺下就好');
+}
+
+function togglePmrPause() {
+  if (!pmrState.active) { startPmrStep(); return; }
+  pmrState.paused = !pmrState.paused;
+  if (pmrState.paused) clearTimeout(pmrState.timer);
+  else pmrSchedule();
+  updatePmrTimer();
 }
 
 /* ---------------- 睡眠卫生周自查 ---------------- */
@@ -2320,13 +2446,58 @@ function renderModules() {
 const LN = () => window.Capacitor?.Plugins?.LocalNotifications;
 const REMINDER_IDS = C.REMINDER_IDS;   // 分段 ID 在 core.js：晨间 1100+d / 睡前 1200+d / ISI 1300 / 每周 1400
 
-function renderReminders() {
+async function notifPermissionGranted() {
+  const ln = LN();
+  if (!ln) return false;
+  try {
+    const st = await ln.checkPermissions();
+    return st?.display === 'granted';
+  } catch { return false; }
+}
+
+/** 只在用户明确开启提醒时调用：先 check，未授权才 request */
+async function requestNotifPermission() {
+  const ln = LN();
+  if (!ln) return false;
+  try {
+    const st = await ln.checkPermissions();
+    if (st?.display === 'granted') return true;
+    const req = await ln.requestPermissions();
+    return req?.display === 'granted';
+  } catch { return false; }
+}
+
+/** 精确闹钟状态（Android 12+）；未授权给出跳转入口，排程本身仍走 allowWhileIdle 降级 */
+async function renderExactAlarm() {
+  const box = $('#exactAlarmBox');
+  if (!box) return;
+  const ln = LN();
+  if (!ln?.checkExactNotificationSetting) { box.hidden = true; return; }
+  let exact = '';
+  try {
+    const st = await ln.checkExactNotificationSetting();
+    exact = st?.exact_alarm || '';
+  } catch { box.hidden = true; return; }   // 网页 / 不支持的系统：整块隐藏
+  box.hidden = false;
+  const ok = exact === 'granted';
+  const txt = $('#exactAlarmText');
+  const btn = $('#btnExactAlarm');
+  if (txt) txt.textContent = ok ? '精确闹钟：已开启，提醒按点送达' : '精确闹钟：未开启，提醒可能差几分钟';
+  if (btn) btn.hidden = ok;
+}
+
+let pendingReminderKey = null;
+
+async function renderReminders() {
   const box = $('#reminderList');
   if (!box) return;
   if (!LN()) {
     box.innerHTML = '<p class="t-body-md faint">提醒只在安卓 App 里可用（网页版没有系统通知权限）。</p>';
+    const ex = $('#exactAlarmBox');
+    if (ex) ex.hidden = true;
     return;
   }
+  const granted = await notifPermissionGranted();   // 每次进入设置页都用系统授权校准开关
   const r = reminders || {};
   const rows = [
     ['diary', '晨间日记提醒', '起床后 30 分钟', r.diary !== false],
@@ -2335,7 +2506,8 @@ function renderReminders() {
     ['weekly', '每周回顾', '周日 20 点', !!r.weekly],
   ];
   box.innerHTML = '';
-  rows.forEach(([key, label, desc, on]) => {
+  rows.forEach(([key, label, desc, choice]) => {
+    const on = choice && granted;        // 开关状态 = 用户选择 ∧ 系统授权
     const row = document.createElement('div');
     row.className = 'switch-row';
     row.innerHTML = `<div><div class="label">${label}</div><div class="desc">${desc}</div></div>`;
@@ -2343,37 +2515,63 @@ function renderReminders() {
     sw.className = 'switch';
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', on ? 'true' : 'false');
+    sw.setAttribute('aria-label', label);
     sw.addEventListener('click', async () => {
-      const next = sw.getAttribute('aria-checked') !== 'true';
-      sw.setAttribute('aria-checked', next ? 'true' : 'false');
-      reminders = { ...(reminders || {}), [key]: next };
-      await saveSettings({ reminders });
-      await scheduleReminders();
+      if (sw.getAttribute('aria-checked') === 'true') {
+        // 关闭：只改用户选择
+        reminders = { ...(reminders || {}), [key]: false };
+        await saveSettings({ reminders });
+        await renderReminders();
+        await scheduleReminders();
+        return;
+      }
+      // 开启：系统已授权就直接开；未授权 → 先应用内解释，再由用户点「允许并开启」申请
+      if (await notifPermissionGranted()) {
+        reminders = { ...(reminders || {}), [key]: true };
+        await saveSettings({ reminders });
+        await renderReminders();
+        await scheduleReminders();
+        return;
+      }
+      pendingReminderKey = key;
+      await renderReminders();           // 开关回弹到未开，等用户在解释弹层里确认
+      openSheet('#notifSheet');
     });
     row.appendChild(sw);
     box.appendChild(row);
   });
+  renderExactAlarm();
 }
 
-async function ensureNotifPermission() {
-  const ln = LN();
-  if (!ln) return false;
-  const st = await ln.checkPermissions();
-  if (st.display === 'granted') return true;
-  const req = await ln.requestPermissions();
-  return req.display === 'granted';
+/** 解释弹层里的「允许并开启」：申请权限 → 授权则开启；被拒开关回弹并引导去系统设置 */
+async function confirmNotifReminder() {
+  const hint = $('#notifDenyHint');
+  if (hint) hint.hidden = true;
+  const ok = await requestNotifPermission();
+  if (ok) {
+    const key = pendingReminderKey;
+    pendingReminderKey = null;
+    if (key) {
+      reminders = { ...(reminders || {}), [key]: true };
+      await saveSettings({ reminders });
+    }
+    closeSheet('#notifSheet');
+    await renderReminders();
+    await scheduleReminders();
+    toast('提醒已开启');
+    return;
+  }
+  if (hint) hint.hidden = false;         // 引导：系统设置 → 应用 → 归眠 → 通知
+  await renderReminders();               // 开关回弹
 }
 
-/** 排未来 7 天；先清本应用全部再重排，保证幂等 */
+/** 排未来 7 天；先清本应用全部再重排，保证幂等
+ *  boot / 自动重排只 checkPermissions：未授权静默跳过，不申请、不弹 toast */
 async function scheduleReminders() {
   const ln = LN();
   if (!ln) return;
   const r = reminders || {};
-  const permitted = await ensureNotifPermission();
-  if (!permitted) {
-    toast('系统没给通知权限，提醒没开成', 3000);
-    return;
-  }
+
   try {
     const pending = await ln.getPending();
     if (pending.notifications?.length) {
@@ -2381,13 +2579,20 @@ async function scheduleReminders() {
     }
   } catch { /* 忽略 */ }
 
+  if (!(await notifPermissionGranted())) return;   // 未授权：已清掉旧排程，静默返回
+
   const wake = parseHM(settings.wake) ?? 480;
   const bed = normMin(wake - settings.windowMin);
   const list = [];
+  const now = new Date();
+  const isoOf = (day, off = 0) => {
+    const x = new Date(day.getFullYear(), day.getMonth(), day.getDate() + off);
+    return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+  };
+  const recorded = new Set(entries.map((e) => e.date));
 
-  for (let d = 0; d < 7; d++) {
-    const day = new Date();
-    day.setDate(day.getDate() + d);
+  for (let d = 0; d < REMINDER_IDS.days; d++) {
+    const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + d);
     const at = (mins) => {
       const x = new Date(day.getTime());
       x.setHours(Math.floor(mins / 60), mins % 60, 0, 0);
@@ -2395,7 +2600,9 @@ async function scheduleReminders() {
     };
     if (r.diary !== false) {
       const t = at(wake + 30);
-      if (t > new Date()) list.push({
+      // 晨间提醒问的是前一晚：提醒日 D 或 D−1 已有记录就跳过（保存日记后当天提醒随即取消）
+      const done = recorded.has(isoOf(day)) || recorded.has(isoOf(day, -1));
+      if (!done && t > now) list.push({
         id: C.reminderId('diary', d), title: '昨晚睡得怎么样？',
         body: '花 1 分钟记一下，今晚的建议才准。',
         schedule: { at: t, allowWhileIdle: true }, extra: { route: 'record' },
@@ -2404,7 +2611,7 @@ async function scheduleReminders() {
     }
     if (r.bedtime !== false) {
       const t = at(normMin(bed - 30));
-      if (t > new Date()) list.push({
+      if (t > now) list.push({
         id: C.reminderId('bedtime', d), title: `今晚建议 ${toHM(bed)} 上床`,
         body: '提前 30 分钟收尾：调暗灯光，把手机放下。',
         schedule: { at: t, allowWhileIdle: true }, extra: { route: 'tonight' },
@@ -2529,7 +2736,16 @@ function bind() {
   $('#btnSettings').addEventListener('click', () => {
     fillSettingsUI();
     applyProviderDefaults();
+    renderReminders();       // 提醒开关每次进入都用 checkPermissions() 校准
     openSheet('#settingsSheet');
+  });
+  $('#btnNotifCancel').addEventListener('click', () => { pendingReminderKey = null; closeSheet('#notifSheet'); });
+  $('#btnNotifAllow').addEventListener('click', confirmNotifReminder);
+  $('#btnExactAlarm').addEventListener('click', async () => {
+    const ln = LN();
+    if (!ln?.changeExactNotificationSetting) return;
+    try { await ln.changeExactNotificationSetting(); } catch { /* 忽略 */ }
+    renderExactAlarm();
   });
   $('#segTheme').addEventListener('click', async (ev) => {
     const b = ev.target.closest('button');
@@ -2571,6 +2787,7 @@ function bind() {
     await saveSettings({ isiSnoozeDays: (Number(settings.isiSnoozeDays) || 0) + 3, isiSnoozeCount: n });
     renderIsiCard();
     toast('三天后再提醒你');
+    scheduleReminders().catch(() => {});   // 延后后 ISI 提醒不再排在明天
   });
 
   // v3：筛查
@@ -2597,8 +2814,10 @@ function bind() {
   $('#modHygiene').addEventListener('click', () => { renderHygiene(); openSheet('#hygieneSheet'); });
   $('#modRelax').addEventListener('click', () => {
     stopBreath();
+    stopPmr();
     renderPmr();
     openSheet('#relaxSheet');
+    if (!$('#pmrPane').hidden) { renderPmr(); startPmrStep(); }   // 上次停在肌肉放松：打开即开始本步计时
   });
   $('#btnSaveThought').addEventListener('click', saveThought);
   $('#segRelax').addEventListener('click', (ev) => {
@@ -2608,7 +2827,8 @@ function bind() {
     const isBreath = b.dataset.mode === 'breath';
     $('#breathPane').hidden = !isBreath;
     $('#pmrPane').hidden = isBreath;
-    if (!isBreath) { stopBreath(); renderPmr(); }
+    if (!isBreath) { stopBreath(); renderPmr(); startPmrStep(); }
+    else stopPmr();
   });
   $('#segBreathMin').addEventListener('click', (ev) => {
     const b = ev.target.closest('button');
@@ -2617,22 +2837,23 @@ function bind() {
     breathState.total = Number(b.dataset.min) || 5;
   });
   $('#btnBreathToggle').addEventListener('click', () => {
-    if (breathState.timer) stopBreath();
+    if (breathState.running) stopBreath();
     else startBreath();
   });
-  $('#btnPmrNext').addEventListener('click', () => {
-    if (pmrIndex >= PMR_STEPS.length - 1) { closeSheet('#relaxSheet'); toast('做完了，躺下就好'); pmrIndex = 0; renderPmr(); return; }
-    pmrIndex++; renderPmr();
-  });
-  $('#btnPmrPrev').addEventListener('click', () => { if (pmrIndex > 0) { pmrIndex--; renderPmr(); } });
+  $('#btnPmrNext').addEventListener('click', () => pmrGo(1));      // 最后一步 → 完成；其余 → 跳过本步剩余时间
+  $('#btnPmrPrev').addEventListener('click', () => pmrGo(-1));
+  $('#btnPmrPause').addEventListener('click', togglePmrPause);
 
   // 分段控件的滑块初始化（隐藏容器里的要先等可见）
   setTimeout(() => refreshSegs(document), 80);
 
   // 关弹层
   $$('[data-close]').forEach((m) => m.addEventListener('click', () => {
-    m.closest('.sheet-wrap')?.classList.remove('on');
+    const wrap = m.closest('.sheet-wrap');
+    wrap?.classList.remove('on');
     document.body.style.overflow = '';
+    if (wrap?.id === 'relaxSheet') stopRelaxTimers();
+    if (wrap?.id === 'notifSheet') pendingReminderKey = null;
   }));
 
   // 教练：管理栏 / 回到底部 / 会话
@@ -2771,7 +2992,7 @@ function bind() {
       db, analyze, statsFor, titration, sanitizeEntry, sampleGate, guardAI,
       settings: () => settings, reload: loadEntries, openEntry, renderAll,
       setAIReview: (v) => { aiReview = v; renderTrend(); },
-      exportData, importData,
+      exportData, importData, dataBrief, reviewPayload,
       sessions: () => chatSessions, switchSession, newSession, deleteSession,
     };
   }

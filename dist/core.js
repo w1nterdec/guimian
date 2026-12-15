@@ -453,6 +453,24 @@
     return { level: 'normal', label: '在正常范围' };
   }
 
+  /** 导入校验 ISI/ESS：条目长度与取值合法才保留，total 一律由 items 重算（不信文件里的值） */
+  function sanScale(arr, len, max) {
+    return (Array.isArray(arr) ? arr : [])
+      .map((x) => {
+        if (!x || typeof x !== 'object') return null;
+        const items = x.items;
+        if (!Array.isArray(items) || items.length !== len) return null;
+        const nums = items.map(Number);
+        if (!nums.every((v) => Number.isInteger(v) && v >= 0 && v <= max)) return null;
+        const date = parseDateISO(String(x.date || ''));
+        if (!date) return null;
+        return { date, items: nums, total: nums.reduce((s, v) => s + v, 0) };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.date < b.date ? -1 : 1))
+      .slice(-100);
+  }
+
   /* ---------------- 红旗筛查 ---------------- */
   const SCREENING_QUESTIONS = [
     '睡觉时响亮打鼾，并有憋气、憋醒，或被家人发现呼吸暂停',
@@ -484,6 +502,29 @@
       cautionKeys,
       floorMin: FLOOR[level],
       reasons: [...highKeys, ...cautionKeys].map((k) => SCREENING_QUESTIONS[Number(k.slice(1)) - 1]),
+    };
+  }
+
+  /** 导入校验筛查：answers 必须是对象且 q1..q9 只含布尔值；level/floorMin/crisis 一律重算，不信文件 */
+  function sanScreening(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const a = raw.answers;
+    if (!a || typeof a !== 'object' || Array.isArray(a)) return null;
+    const answers = {};
+    for (let i = 1; i <= 9; i++) {
+      const k = 'q' + i;
+      if (Object.prototype.hasOwnProperty.call(a, k) && typeof a[k] !== 'boolean') return null;
+      answers[k] = a[k] === true;
+    }
+    const res = screeningLevel(answers);
+    const at = Number(raw.at);
+    return {
+      at: Number.isFinite(at) && at > 0 ? at : Date.now(),
+      version: 1,
+      answers,
+      level: res.level,
+      floorMin: res.floorMin,
+      crisis: res.crisis,
     };
   }
 
@@ -584,8 +625,8 @@
     normFloor, reminderId, reminderIds,
     analyze, entriesInRange, statsFor, sampleGate, lockState, titration, guardAI, sanitizeEntry,
     ISI_ITEMS, ISI_OPTIONS, isiTotal, isiSeverity, isiInterpret, isiDue,
-    ESS_SCENES, ESS_OPTIONS, essTotal, essLevel,
-    SCREENING_QUESTIONS, screeningLevel,
+    ESS_SCENES, ESS_OPTIONS, essTotal, essLevel, sanScale,
+    SCREENING_QUESTIONS, screeningLevel, sanScreening,
     adherence, streakDays, stimulusControlRate, correlations,
   };
 
