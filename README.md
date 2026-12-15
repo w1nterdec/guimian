@@ -177,5 +177,5 @@ system prompt 里写死了三条硬边界：不做诊断、不给药物剂量、
 1. 初始化仓库：前端 `dist/` + Capacitor Android 壳工程入库，新增 `.gitignore` 排除 Gradle 构建产物、APK 与密钥文件。
 2. README 按仓库统一格式重写，补充核心技术表、使用说明与已知缺口。
 3. **v1.1 硬化**：新增 `sw.js`（真离线）；导入白名单 + `db.transaction` 回滚 + 版本协商 + 10 MB 上限；日记列表改 `createElement`/`textContent` 并加 CSP；Key 改 AES-GCM 封存；修复倒计时未归一、`slice(-7)` 非日历 7 天、滴定无上限、`[hidden]` 被 `display` 覆盖等缺陷。
-4. **v2.0**：M3 材质重做（三主题 + 纯黑 + 玻璃 dock）；日记改月历/列表双模式并支持任意日期补记；统计范围 7/14/30/90/全部；样本门槛改双条件；滴定接入 LLM 评审并加代码护栏与决策日志；迁移前自动快照 `kv.backup-pre-v2` 并校验条数；导入兼容 v1.2 备份；SW 升 `guimian-v3.1`，versionName 2.0.0 / versionCode 4。详见 `docs/release-v2.0.md`。
+4. **v2.0**：M3 材质重做（三主题 + 纯黑 + 玻璃 dock）；日记改月历/列表双模式并支持任意日期补记；统计范围 7/14/30/90/全部；样本门槛改双条件；滴定接入 LLM 评审并加代码护栏与决策日志；迁移前自动快照 `kv.backup-pre-v2` 并校验条数；导入兼容 v1.2 备份；SW 升 `guimian-v3.3`，versionName 2.0.0 / versionCode 4。详见 `docs/release-v2.0.md`。
 5. **v1.2 图标**：新增 `tools/final_icon.py`，月牙 + 上下两条「睡眠窗口」线；Android 自适应图标（前景层 66% 安全区）+ 5 档 mipmap + 48/72px 光学补偿版；PWA 补 `icon-maskable-512`，manifest 加 `id`、`description`、`shortcuts`。
