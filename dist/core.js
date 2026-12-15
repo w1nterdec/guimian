@@ -25,8 +25,9 @@
 
   const GATE = { shortDays: 7, shortNeed: 5, longDays: 14, longNeed: 7 };
 
-  /* 红旗筛查的窗口下限：pass 300 / caution 330 / high 360 */
+  /* 红旗筛查的窗口下限：pass 300 / caution 330 / high 360；任何来源的 floor 都钳制在 [300, 420] */
   const FLOOR = { pass: 300, caution: 330, high: 360 };
+  const FLOOR_MAX = 420;
 
   /* 本地提醒 ID 分段（互不重叠）：晨间 1100+d / 睡前 1200+d（d=0..6）/ ISI 1300 / 每周 1400 */
   const REMINDER_IDS = { diary: 1100, bedtime: 1200, isi: 1300, weekly: 1400, days: 7 };
@@ -75,6 +76,13 @@
     return Math.min(hi, Math.max(lo, Math.round(n)));
   }
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /** 筛查下限归一：缺失/非法 → 300，越界钳制到 [300, 420]（防导入脏数据） */
+  function normFloor(floorMin) {
+    const n = Number(floorMin);
+    if (!Number.isFinite(n)) return LIMITS.MIN_WINDOW;
+    return clamp(Math.round(n), LIMITS.MIN_WINDOW, FLOOR_MAX);
+  }
 
   /** 提醒 ID：day 偏移只对晨间/睡前有意义（0..6），ISI/每周为固定 ID */
   function reminderId(kind, dayOffset = 0) {
@@ -181,11 +189,12 @@
     return { locked: d >= 0 && d < LIMITS.ADOPT_LOCK_DAYS, left: Math.max(0, left) };
   }
 
-  /** 规则引擎：唯一有权改窗口的裁决者。floorMin 由红旗筛查抬高 */
+  /** 规则引擎：唯一有权改窗口的裁决者。floorMin 由红旗筛查抬高（钳制 300–420）
+   *  不变量：delta === next - cur；|delta| ≤ 15；文案方向与 delta 同号；保持时 next === cur */
   function titration(entries, settings, today, floorMin) {
     const cur = settings.windowMin;
     const wake = parseHM(settings.wake) ?? 480;
-    const minWin = Math.max(LIMITS.MIN_WINDOW, floorMin || LIMITS.MIN_WINDOW);
+    const minWin = normFloor(floorMin);
 
     const lock = lockState(settings, today);
     if (lock.locked) {
@@ -193,6 +202,28 @@
         delta: 0, next: cur, locked: true,
         text: '本周已调整 · 先稳住',
         sub: `窗口 ${fmtDur(cur)} 保持不动，${lock.left} 天后再评估`,
+      };
+    }
+
+    // 上限恢复：历史脏数据把窗口推到 10 小时以上时，一次最多回退 15 分钟
+    if (cur > LIMITS.MAX_WINDOW) {
+      const delta = Math.max(-15, LIMITS.MAX_WINDOW - cur);
+      const next = cur + delta;
+      return {
+        delta, next, locked: false, capped: true, recovery: 'max',
+        text: '窗口超过 10 小时上限 · 先调回上限内',
+        sub: `上床 ${toHM(wake - cur)} → <b>${toHM(wake - next)}</b>（窗口 −${Math.abs(delta)} 分钟）`,
+      };
+    }
+
+    // 下限恢复：筛查把下限抬高后，cur 低于 floor 时优先向 floor 靠拢一步（不是睡眠限制收紧）
+    if (cur < minWin) {
+      const delta = Math.min(15, minWin - cur);
+      const next = cur + delta;
+      return {
+        delta, next, locked: false, capped: false, recovery: 'floor',
+        text: `筛查后你的窗口低于安全下限（${fmtDur(minWin)}），先调回下限方向，这周不做睡眠限制收紧`,
+        sub: `上床 ${toHM(wake - cur)} → <b>${toHM(wake - next)}</b>（窗口 +${delta} 分钟）；采纳后仍进入 ${LIMITS.ADOPT_LOCK_DAYS} 天锁定期`,
       };
     }
 
@@ -209,65 +240,116 @@
       return { delta: 0, next: cur, text: '还没有记录', sub: `先用 ${fmtDur(cur)} 窗口起步` };
     }
 
-    let delta = 0, text = '', sub = '';
-    if (stat.se >= 85) {
-      delta = 15;
+    const want = stat.se >= 85 ? 15 : stat.se >= 80 ? 0 : -15;
+    const target = cur + want;
+    const next = clamp(target, minWin, LIMITS.MAX_WINDOW);
+    const delta = next - cur;              // 永远 delta === next - cur（钳制后按实际步长回报）
+    const capped = target !== next;        // 钳制改变了建议步长
+
+    let text = '', sub = '';
+    if (want > 0) {
       text = '效率高于 85% · 可以放宽';
-      sub = `上床 ${toHM(wake - cur)} → <b>${toHM(wake - cur - delta)}</b>（窗口 +15 分钟）`;
-    } else if (stat.se >= 80) {
+      sub = `上床 ${toHM(wake - cur)} → <b>${toHM(wake - next)}</b>（窗口 +${delta} 分钟）`;
+      if (capped) {
+        text = '已经到 10 小时上限';
+        sub = delta > 0
+          ? `本周窗口 +${delta} 分钟到 10 小时上限；睡眠限制的意义到这就够了，别再往后退上床时间。`
+          : '窗口已在 10 小时上限并保持，别再往后退上床时间。';
+      }
+    } else if (want === 0) {
       text = '落在 80–85% · 保持不动';
       sub = `窗口维持 ${fmtDur(cur)}，起床仍是 ${settings.wake}`;
     } else {
-      delta = -15;
       text = '效率低于 80% · 需要收紧';
-      sub = `上床 ${toHM(wake - cur)} → <b>${toHM(wake - cur - delta)}</b>（窗口 −15 分钟，白天更困是正常的）`;
-    }
-
-    let next = cur + delta;
-    let capped = false;
-    if (next > LIMITS.MAX_WINDOW) { next = LIMITS.MAX_WINDOW; capped = true; }
-    if (next < minWin) { next = minWin; capped = true; }
-
-    if (capped && delta !== 0) {
-      if (next === minWin && minWin > LIMITS.MIN_WINDOW) {
-        text = `已到 ${fmtDur(minWin)} 下限（红旗筛查抬高）`;
-        sub = '窗口不能再缩了。筛查提示的风险因素需要先就医评估，别继续硬压。';
-      } else if (next === LIMITS.MIN_WINDOW) {
-        text = '已经到 5 小时下限';
-        sub = '窗口不能再缩了。到这个程度，建议找睡眠专科医生评估，别自己硬扛。';
-      } else {
-        text = '已经到 10 小时上限';
-        sub = '睡眠限制的意义到这就够了，别再往后退上床时间。';
+      sub = `上床 ${toHM(wake - cur)} → <b>${toHM(wake - next)}</b>（窗口 −${Math.abs(delta)} 分钟，白天更困是正常的）`;
+      if (capped) {
+        if (delta === 0) {
+          text = minWin > LIMITS.MIN_WINDOW ? `已到 ${fmtDur(minWin)} 下限（红旗筛查抬高）` : '已经到 5 小时下限';
+          sub = `窗口已到 ${fmtDur(minWin)} 下限并保持，不能再缩了。`
+            + (minWin > LIMITS.MIN_WINDOW
+              ? '筛查提示的风险因素需要先就医评估，别继续硬压。'
+              : '到这个程度，建议找睡眠专科医生评估，别自己硬扛。');
+        } else if (minWin > LIMITS.MIN_WINDOW) {
+          text = `已到 ${fmtDur(minWin)} 下限（红旗筛查抬高）`;
+          sub = '窗口不能再缩了。筛查提示的风险因素需要先就医评估，别继续硬压。';
+        } else {
+          text = '已经到 5 小时下限';
+          sub = '窗口不能再缩了。到这个程度，建议找睡眠专科医生评估，别自己硬扛。';
+        }
       }
     }
     return { delta, next, text, sub, stat, locked: false, capped, basis: gate.basis, days: gate.days };
   }
 
-  /** 代码侧护栏：LLM 只能在这条线上跳。floorMin 由红旗筛查抬高 */
+  /** 代码侧护栏：LLM 只能在这条线上跳。floorMin 由红旗筛查抬高（钳制 300–420）
+   *  与 titration 同一组不变量：delta === next - cur；|delta| ≤ 15；下限恢复时只许向 floor 靠拢 */
   function guardAI(raw, rule, settings, today, floorMin, entries) {
+    // LLM 可能返回 null / 字符串 / 数字：入口归一成空对象，走护栏 hold 而不抛错
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
     const notes = [];
-    let delta = [-15, 0, 15].includes(Number(raw && raw.deltaMin)) ? Number(raw.deltaMin) : 0;
     let forced = false;
 
-    const want = raw && raw.action === 'widen' ? 15 : raw && raw.action === 'tighten' ? -15 : 0;
+    const cur = settings.windowMin;
+    const minWin = normFloor(floorMin);
+    let delta = [-15, 0, 15].includes(Number(raw.deltaMin)) ? Number(raw.deltaMin) : 0;
+
+    const want = raw.action === 'widen' ? 15 : raw.action === 'tighten' ? -15 : 0;
     if (want !== delta) { delta = want; forced = true; notes.push('action 与 deltaMin 不一致，按 action 取'); }
 
     const lock = lockState(settings, today);
-    if (lock.locked && delta !== 0) { delta = 0; forced = true; notes.push('锁定期内强制保持'); }
+    const hold = (why) => {
+      if (delta !== 0) { forced = true; notes.push(why); }
+      delta = 0;
+    };
+
+    // 下限恢复：cur 低于筛查下限时，只许向 floor 靠拢一步（LLM 的收紧/保持一律改写）
+    if (cur < minWin) {
+      if (lock.locked) {
+        hold('锁定期内强制保持');
+        return { delta: 0, next: cur, disagree: false, forced, notes, locked: true, recovery: 'floor' };
+      }
+      const step = Math.min(15, minWin - cur);
+      if (delta !== step) {
+        forced = true;
+        notes.push(`筛查后窗口低于安全下限 ${fmtDur(minWin)}，只能向限靠拢：delta 改写为 +${step} 分钟`);
+      }
+      delta = step;
+      const next = cur + delta;
+      const disagree = rule && rule.delta !== 0 && delta !== 0 && Math.sign(delta) !== Math.sign(rule.delta);
+      return { delta, next, disagree, forced, notes, recovery: 'floor' };
+    }
+
+    // 上限恢复：窗口超过 10 小时上限时只许向下限方向回退
+    if (cur > LIMITS.MAX_WINDOW) {
+      if (lock.locked) {
+        hold('锁定期内强制保持');
+        return { delta: 0, next: cur, disagree: false, forced, notes, locked: true, recovery: 'max' };
+      }
+      const step = Math.max(-15, LIMITS.MAX_WINDOW - cur);
+      if (delta !== step) {
+        forced = true;
+        notes.push(`窗口超过 10 小时上限，只能向限靠拢：delta 改写为 ${step} 分钟`);
+      }
+      delta = step;
+      const next = cur + delta;
+      const disagree = rule && rule.delta !== 0 && delta !== 0 && Math.sign(delta) !== Math.sign(rule.delta);
+      return { delta, next, disagree, forced, notes, recovery: 'max' };
+    }
+
+    if (lock.locked) hold('锁定期内强制保持');
 
     // 样本不足时不许动窗口
     const gate = sampleGate(entries || [], today);
-    if (!gate.ok && delta !== 0) { delta = 0; forced = true; notes.push('样本不足强制保持'); }
+    if (!gate.ok) hold('样本不足强制保持');
 
-    const minWin = Math.max(LIMITS.MIN_WINDOW, floorMin || LIMITS.MIN_WINDOW);
-    const wantNext = settings.windowMin + delta;
+    const wantNext = cur + delta;
     const next = clamp(wantNext, minWin, LIMITS.MAX_WINDOW);
     if (next !== wantNext) { forced = true; notes.push(`已按 ${fmtDur(minWin)}–10 小时钳制`); }
 
     const disagree = rule && rule.delta !== 0 && delta !== 0 && Math.sign(delta) !== Math.sign(rule.delta);
     if (disagree) notes.push('与规则建议方向相反，需二次确认');
 
-    return { delta: next - settings.windowMin, next, disagree, forced, notes };
+    return { delta: next - cur, next, disagree, forced, notes };
   }
 
   function sanitizeEntry(raw) {
@@ -497,9 +579,9 @@
 
   /* ---------------- 导出 ---------------- */
   const api = {
-    LIMITS, GATE, FLOOR, REMINDER_IDS, ISI_DUE_DAYS,
+    LIMITS, GATE, FLOOR, FLOOR_MAX, REMINDER_IDS, ISI_DUE_DAYS,
     pad, todayISO, parseDateISO, parseHM, normMin, toHM, fmtDur, clampNum, clamp, dayDiff, minutesBetween,
-    reminderId, reminderIds,
+    normFloor, reminderId, reminderIds,
     analyze, entriesInRange, statsFor, sampleGate, lockState, titration, guardAI, sanitizeEntry,
     ISI_ITEMS, ISI_OPTIONS, isiTotal, isiSeverity, isiInterpret, isiDue,
     ESS_SCENES, ESS_OPTIONS, essTotal, essLevel,
